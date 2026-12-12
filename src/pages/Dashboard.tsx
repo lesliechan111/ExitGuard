@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../lib/store';
-import { activeExit, allRelayNodes, checkReady, formatBytes } from '../lib/profile';
+import { activeExit, allRelayNodes, checkReady, formatBytes, type PinnedDomain } from '../lib/profile';
 import { AIRPORT_PRESETS, resolveAirportDomains } from '../core/presets';
 import { api, errMsg } from '../lib/api';
 import type { OverseasMode } from '../core/types';
@@ -101,6 +101,9 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   const [showCustomAirport, setShowCustomAirport] = useState(false);
   const [customAirportText, setCustomAirportText] = useState(() => (profile.airportDomains ?? []).join('\n'));
   const [splitDirty, setSplitDirty] = useState(false);
+  const [showPinnedAdder, setShowPinnedAdder] = useState(false);
+  const [newPinnedDomain, setNewPinnedDomain] = useState('');
+  const [newPinnedTarget, setNewPinnedTarget] = useState<string>('active');
 
   useEffect(() => {
     setCustomAirportText((profile.airportDomains ?? []).join('\n'));
@@ -222,6 +225,54 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     } else {
       toast('分流配置已保存');
     }
+  };
+
+  const pinnedList: PinnedDomain[] = profile.pinnedDomains ?? [];
+
+  const applyPinnedList = async (nextList: PinnedDomain[], msg: string) => {
+    const nextProfile = {
+      ...profile,
+      pinnedDomains: nextList,
+      exitDomains: nextList.map((x) => x.domain),
+    };
+    update(() => nextProfile);
+    if (running) {
+      await connectWith(nextProfile);
+      toast(`${msg}（已实时生效）`);
+    } else {
+      toast(msg);
+    }
+  };
+
+  const addPinnedDomains = async () => {
+    const items = newPinnedDomain
+      .split(/[\s,;\n]+/)
+      .map((d) =>
+        d
+          .trim()
+          .replace(/^https?:\/\//i, '')
+          .split('/')[0]
+          .replace(/^\*?\./, '')
+          .toLowerCase(),
+      )
+      .filter(Boolean);
+    if (items.length === 0) return toast('请输入域名，例如 api.weixin.qq.com');
+    const map = new Map(pinnedList.map((x) => [x.domain.toLowerCase(), x]));
+    for (const domain of items) {
+      map.set(domain, { domain, exitId: newPinnedTarget });
+    }
+    setNewPinnedDomain('');
+    await applyPinnedList(Array.from(map.values()), `已添加 ${items.length} 个强制走出口域名`);
+  };
+
+  const changePinnedTarget = async (domain: string, exitId: string) => {
+    const next = pinnedList.map((x) => (x.domain === domain ? { ...x, exitId } : x));
+    await applyPinnedList(next, `已更新 ${domain} 的出口绑定`);
+  };
+
+  const removePinnedDomain = async (domain: string) => {
+    const next = pinnedList.filter((x) => x.domain !== domain);
+    await applyPinnedList(next, `已移除 ${domain}`);
   };
 
   return (
@@ -348,7 +399,14 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
         <div className="chain-split">
           <div className="chain-branch direct">
             <span className="chain-line" />
-            <div className="chain-tag">国内域名 / IP → 直连</div>
+            <div className="chain-tag">
+              国内域名 / IP → 直连
+              {pinnedList.length > 0 && (
+                <span style={{ color: 'var(--accent)', marginLeft: 8 }}>
+                  （{pinnedList.length} 个指定域名除外 → 走独享出口）
+                </span>
+              )}
+            </div>
           </div>
 
           {mode === 'airport' ? (
@@ -411,6 +469,91 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
             </>
           )}
         </div>
+      </section>
+
+      <section className="card">
+        <header>
+          指定域名强制走独享出口
+          <small className="muted" style={{ fontWeight: 400 }}>
+            支持国内域名（如公众号接口 api.weixin.qq.com），可跟随当前出口或永久锁定到某一条出口 IP
+          </small>
+          <span className="spacer" />
+          {pinnedList.length > 0 && <span className="badge">{pinnedList.length} 条规则</span>}
+          <button className="btn tiny" onClick={() => setShowPinnedAdder((v) => !v)}>
+            {showPinnedAdder || pinnedList.length > 0 ? (showPinnedAdder ? '收起添加栏' : '+ 添加域名') : '+ 添加域名'}
+          </button>
+        </header>
+
+        {pinnedList.length > 0 && (
+          <div className="pinned-list">
+            {pinnedList.map((item) => {
+              const missingTarget =
+                item.exitId !== 'active' && !profile.exits.some((e) => e.id === item.exitId);
+              return (
+                <div className="pinned-row" key={item.domain}>
+                  <code className="pinned-domain">{item.domain}</code>
+                  <span className="muted small">→</span>
+                  <select
+                    className="input tiny-select"
+                    disabled={busy}
+                    value={missingTarget ? 'active' : item.exitId}
+                    onChange={(e) => changePinnedTarget(item.domain, e.target.value)}
+                  >
+                    <option value="active">跟随当前选中的独享出口</option>
+                    {profile.exits.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        固定走：{ex.name} ({ex.expectedIp || ex.node.server})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className="btn tiny ghost"
+                    disabled={busy}
+                    title="移除该域名"
+                    onClick={() => removePinnedDomain(item.domain)}
+                  >
+                    删除
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {(showPinnedAdder || pinnedList.length === 0) && (
+          <div className="row gap">
+            <input
+              className="input mono"
+              placeholder="输入国内或特定域名，例如 api.weixin.qq.com（回车或点右侧添加立即生效）"
+              value={newPinnedDomain}
+              onChange={(e) => setNewPinnedDomain(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') addPinnedDomains();
+              }}
+            />
+            <select
+              className="input"
+              style={{ width: 260, flexShrink: 0 }}
+              value={newPinnedTarget}
+              onChange={(e) => setNewPinnedTarget(e.target.value)}
+            >
+              <option value="active">跟随当前选中的独享出口</option>
+              {profile.exits.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  固定走：{ex.name} ({ex.expectedIp || ex.node.server})
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn primary"
+              style={{ flexShrink: 0 }}
+              disabled={busy || profile.exits.length === 0}
+              onClick={addPinnedDomains}
+            >
+              {running ? '添加并生效' : '添加'}
+            </button>
+          </div>
+        )}
       </section>
 
       <div className="grid3">

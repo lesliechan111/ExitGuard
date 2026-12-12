@@ -197,11 +197,74 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
   });
 
   const directDomains = suffixes(o.directDomains);
-  const exitDomains = suffixes(o.exitDomains);
-  const exitSet = new Set(exitDomains ?? []);
+
+  // Build resolved pinned-exit domain groups (supporting both `pinnedExitRules` and legacy `exitDomains`).
+  const usableById = new Map(usableExits.map((e) => [e.id, e]));
+  const activeSpec = usableExits.find((e) => e.id === o.selectedExitId) ?? usableExits[0];
+  const rawPinned = [...(o.pinnedExitRules ?? [])];
+  if (o.exitDomains?.length) {
+    rawPinned.push({ exitId: 'active', domains: o.exitDomains });
+  }
+
+  interface ResolvedPinnedGroup {
+    domains: string[];
+    outboundTag: string;
+    dnsTag: string;
+    isEndpoint: boolean;
+    lockProtected: boolean;
+  }
+  const allPinnedDomainsSet = new Set<string>();
+  const pinnedGroups: ResolvedPinnedGroup[] = [];
+  const extraExitDnsServers: { tag: string; detour: string }[] = [];
+  const ensureExitDns = (outboundTag: string, mainRemoteDetour: string): string => {
+    if (outboundTag === mainRemoteDetour) return TAGS.dnsRemote;
+    const tag = `dns-via-${outboundTag}`;
+    if (!extraExitDnsServers.some((s) => s.tag === tag)) {
+      extraExitDnsServers.push({ tag, detour: outboundTag });
+    }
+    return tag;
+  };
+
+  const mainRemoteDetour = mode === 'airport' ? TAGS.relay : TAGS.exit;
+
+  for (const rule of rawPinned) {
+    const doms = (suffixes(rule.domains) ?? []).filter((d) => !allPinnedDomainsSet.has(d));
+    if (doms.length === 0) continue;
+    doms.forEach((d) => allPinnedDomainsSet.add(d));
+
+    if (rule.exitId !== 'active' && usableById.has(rule.exitId)) {
+      const spec = usableById.get(rule.exitId)!;
+      const outboundTag = useMultiSelector ? exitOutboundTag(spec.id) : TAGS.exit;
+      pinnedGroups.push({
+        domains: doms,
+        outboundTag,
+        dnsTag: ensureExitDns(outboundTag, mainRemoteDetour),
+        isEndpoint: spec.node.kind === 'endpoint',
+        lockProtected: mode !== 'airport' && activeSpec?.id === spec.id,
+      });
+    } else if (usableExits.length > 0) {
+      pinnedGroups.push({
+        domains: doms,
+        outboundTag: TAGS.exit,
+        dnsTag: ensureExitDns(TAGS.exit, mainRemoteDetour),
+        isEndpoint: anyExitIsEndpoint,
+        lockProtected: mode !== 'airport',
+      });
+    } else {
+      // Pure airport mode with 0 dedicated exits configured: route via airport relay.
+      pinnedGroups.push({
+        domains: doms,
+        outboundTag: TAGS.relay,
+        dnsTag: TAGS.dnsRemote,
+        isEndpoint: false,
+        lockProtected: false,
+      });
+    }
+  }
+
   const airportDomains =
     mode === 'ai_split'
-      ? suffixes((o.airportDomains ?? []).filter((d) => !exitSet.has(d.trim().replace(/^\*?\./, ''))))
+      ? suffixes((o.airportDomains ?? []).filter((d) => !allPinnedDomainsSet.has(d.trim().replace(/^\*?\./, ''))))
       : undefined;
   const airportSet = new Set(airportDomains ?? []);
   const remoteDns = REMOTE_DNS[o.remoteDns ?? 'cloudflare'];
@@ -210,22 +273,18 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
   // ---- DNS servers & rules
   const dnsServers: Record<string, unknown>[] = [
     { type: 'https', tag: TAGS.dnsLocal, server: '223.5.5.5' },
+    { type: 'https', tag: TAGS.dnsRemote, server: remoteDns, detour: mainRemoteDetour },
   ];
-  const dnsFinal: string = TAGS.dnsRemote;
-
-  if (mode === 'airport') {
-    dnsServers.push({ type: 'https', tag: TAGS.dnsRemote, server: remoteDns, detour: TAGS.relay });
-  } else if (mode === 'ai_split' && airportDomains) {
-    dnsServers.push(
-      { type: 'https', tag: TAGS.dnsRemote, server: remoteDns, detour: TAGS.exit },
-      { type: 'https', tag: TAGS.dnsRelay, server: remoteDns, detour: TAGS.relay },
-    );
-  } else {
-    dnsServers.push({ type: 'https', tag: TAGS.dnsRemote, server: remoteDns, detour: TAGS.exit });
+  if (mode === 'ai_split' && airportDomains) {
+    dnsServers.push({ type: 'https', tag: TAGS.dnsRelay, server: remoteDns, detour: TAGS.relay });
+  }
+  for (const extra of extraExitDnsServers) {
+    dnsServers.push({ type: 'https', tag: extra.tag, server: remoteDns, detour: extra.detour });
   }
   if (useFakeIp) {
     dnsServers.push({ type: 'fakeip', tag: TAGS.dnsFake, inet4_range: '198.18.0.0/15', inet6_range: 'fc00::/18' });
   }
+  const dnsFinal: string = TAGS.dnsRemote;
 
   const safetyAi = suffixes(AI_SAFETY_DOMAINS.filter((d) => !airportSet.has(d)));
   const forcedExitMatchers: Record<string, unknown>[] = [
@@ -242,8 +301,8 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
     dnsRules.push({ ...m, server: serverTag });
   };
 
-  if (exitDomains) {
-    pushDnsOverseas({ domain_suffix: exitDomains }, TAGS.dnsRemote);
+  for (const g of pinnedGroups) {
+    pushDnsOverseas({ domain_suffix: g.domains }, g.dnsTag);
   }
   if (directDomains) {
     dnsRules.push({ domain_suffix: directDomains, server: TAGS.dnsLocal });
@@ -293,8 +352,22 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
     routeRules.push({ ...m, outbound: TAGS.exit });
   };
 
+  const pushPinnedGroup = (g: ResolvedPinnedGroup) => {
+    const m = { domain_suffix: g.domains };
+    if (g.lockProtected) {
+      routeRules.push({ ...m, clash_mode: LOCKDOWN_MODE, action: 'reject' });
+    }
+    if (g.outboundTag !== TAGS.relay) {
+      routeRules.push({ ...m, network: 'udp', port: 443, action: 'reject' });
+    }
+    if (g.isEndpoint) {
+      routeRules.push({ ...m, action: 'resolve', server: g.dnsTag, strategy: 'ipv4_only' });
+    }
+    routeRules.push({ ...m, outbound: g.outboundTag });
+  };
+
   if (mode === 'airport') {
-    if (exitDomains) routeRules.push({ domain_suffix: exitDomains, outbound: TAGS.relay });
+    for (const g of pinnedGroups) pushPinnedGroup(g);
     if (directDomains) routeRules.push({ domain_suffix: directDomains, outbound: TAGS.direct });
     for (const m of forcedExitMatchers) {
       routeRules.push({ ...m, outbound: TAGS.relay });
@@ -305,8 +378,8 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
     );
   } else {
     // Both `exit` and `ai_split` default all overseas traffic to `TAGS.exit` with strict Lockdown!
-    // In `ai_split`, only explicitly configured `airportDomains` bypass to `TAGS.relay`.
-    if (exitDomains) pushProtectedExit({ domain_suffix: exitDomains });
+    // Pinned domains come first (highest priority, overriding geosite-cn/geoip-cn and airportDomains).
+    for (const g of pinnedGroups) pushPinnedGroup(g);
     if (directDomains) routeRules.push({ domain_suffix: directDomains, outbound: TAGS.direct });
     if (mode === 'ai_split' && airportDomains) {
       routeRules.push({ domain_suffix: airportDomains, outbound: TAGS.relay });

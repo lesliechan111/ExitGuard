@@ -9,12 +9,14 @@ function lines(v: string): string[] {
 }
 
 export default function Settings() {
-  const { profile, update, info, refresh, toast } = useStore();
+  const { profile, update, status, connectWith, info, refresh, toast } = useStore();
   const [busy, setBusy] = useState<string | null>(null);
   const [log, setLog] = useState<string | null>(null);
   const [direct, setDirect] = useState(profile.directDomains.join('\n'));
   const [viaAirport, setViaAirport] = useState((profile.airportDomains ?? []).join('\n'));
-  const [viaExit, setViaExit] = useState(profile.exitDomains.join('\n'));
+  const [viaExit, setViaExit] = useState(
+    (profile.pinnedDomains?.length ? profile.pinnedDomains.map((x) => x.domain) : profile.exitDomains).join('\n'),
+  );
 
   const install = async () => {
     setBusy('install');
@@ -62,14 +64,27 @@ export default function Settings() {
     }
   };
 
-  const saveRules = () => {
-    update((p) => ({
-      ...p,
+  const saveRules = async () => {
+    const exitList = lines(viaExit).map((d) => d.replace(/^\*?\./, '').toLowerCase());
+    const prevTargets = new Map((profile.pinnedDomains ?? []).map((x) => [x.domain.toLowerCase(), x.exitId]));
+    const pinnedDomains = Array.from(new Set(exitList)).map((domain) => ({
+      domain,
+      exitId: prevTargets.get(domain) ?? 'active',
+    }));
+    const nextProfile = {
+      ...profile,
       directDomains: lines(direct),
       airportDomains: lines(viaAirport),
-      exitDomains: lines(viaExit),
-    }));
-    toast('规则已保存，重新连接后生效');
+      exitDomains: pinnedDomains.map((x) => x.domain),
+      pinnedDomains,
+    };
+    update(() => nextProfile);
+    if (status?.running) {
+      await connectWith(nextProfile);
+      toast('规则已保存并实时生效');
+    } else {
+      toast('规则已保存');
+    }
   };
 
   const outdated = info?.reachable && info.version && info.version !== info.bundled_version;
@@ -109,7 +124,7 @@ export default function Settings() {
             <textarea className="input mono" rows={5} placeholder="claude.ai" value={viaExit} onChange={(e) => setViaExit(e.target.value)} />
           </div>
         </div>
-        <div className="row"><span className="spacer" /><button className="btn" onClick={saveRules}>保存规则</button></div>
+        <div className="row"><span className="spacer" /><button className="btn primary" onClick={saveRules}>{status?.running ? '保存并立即生效' : '保存规则'}</button></div>
       </section>
 
       <section className="card">
@@ -157,7 +172,7 @@ export default function Settings() {
       <section className="card">
         <header>关于</header>
         <p className="muted small">
-          出口守护 v{info?.bundled_version ?? '0.1.0'} · 内核 sing-box · 本应用不提供任何代理节点。
+          出口守护 v{info?.app_version ?? info?.bundled_version ?? '0.2.2'} · 内核 sing-box · 本应用不提供任何代理节点。
           请遵守所在地法律法规及所用服务的使用条款；部分 AI 服务不支持中国大陆地区，经代理使用可能导致账号受限。
         </p>
       </section>

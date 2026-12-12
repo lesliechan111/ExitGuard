@@ -175,7 +175,7 @@ describe('config generation', () => {
       }
     }
 
-    // Multi-exit + all 3 overseas modes (`exit`, `ai_split`, `airport`)
+    // Multi-exit + all 3 overseas modes (`exit`, `ai_split`, `airport`) + per-domain pinned exit rules
     const multiExits = exits.map((uri, idx) => ({
       id: `e${idx}`,
       name: `Exit ${idx}`,
@@ -187,9 +187,13 @@ describe('config generation', () => {
         const { config } = generateConfig(
           base({
             exit: undefined,
-            exits: overseasMode === 'airport' ? [] : multiExits,
-            selectedExitId: 'e0',
+            exits: multiExits,
+            selectedExitId: 'e1',
             overseasMode,
+            pinnedExitRules: [
+              { exitId: 'e0', domains: ['api.weixin.qq.com'] },
+              { exitId: 'active', domains: ['mp.weixin.qq.com'] },
+            ],
             airportDomains: overseasMode === 'ai_split' ? ['youtube.com', 'googlevideo.com'] : undefined,
             dnsMode,
             startInLockdown: true,

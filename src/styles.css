@@ -123,6 +123,10 @@ main > .alert.warn { margin: 0 28px 12px; }
 .preset-chip small { display: block; color: var(--muted); font-size: 11px; line-height: 1.35; }
 .preset-check { width: 17px; height: 17px; border-radius: 5px; border: 1.5px solid #48546d; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #04140d; flex-shrink: 0; margin-top: 1px; }
 .preset-chip.on .preset-check { background: var(--accent); border-color: var(--accent); }
+.pinned-list { display: flex; flex-direction: column; gap: 6px; }
+.pinned-row { display: flex; align-items: center; gap: 10px; background: #0e131d; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; }
+.pinned-domain { flex: 1; font-size: 13px; color: var(--text); background: transparent; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+select.tiny-select { width: 250px; padding: 5px 8px; font-size: 12px; border-radius: 8px; }
 .hero-err { margin: 8px 0 0; font-size: 11px; color: #fda4af; white-space: pre-wrap; max-height: 90px; overflow: auto; }
 .hero-ok { background: radial-gradient(120% 140% at 0% 0%, #0f3326 0%, var(--panel) 60%); border-color: #1d4d3a; }
 .hero-blocked, .hero-error { background: radial-gradient(120% 140% at 0% 0%, #3a1220 0%, var(--panel) 60%); border-color: #5a1e2c; }

@@ -29,6 +29,7 @@ export interface HelperInfo {
   reachable: boolean;
   version?: string | null;
   bundled_version: string;
+  app_version?: string;
   data_dir: string;
 }
 

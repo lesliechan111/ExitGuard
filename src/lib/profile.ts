@@ -2,7 +2,7 @@ import { generateConfig } from '../core/config';
 import { HELPER_DATA_DIR, HELPER_RULE_DIR } from '../core/paths';
 import { resolveAirportDomains } from '../core/presets';
 import { dedupeNames } from '../core/subscription';
-import type { DnsMode, OverseasMode, ProxyNode, RelayMode } from '../core/types';
+import type { DnsMode, OverseasMode, PinnedExitRuleSpec, ProxyNode, RelayMode } from '../core/types';
 
 export interface SubUserInfo {
   upload?: number;
@@ -40,6 +40,13 @@ export interface ExitItem {
   relayMode: RelayMode;
 }
 
+export interface PinnedDomain {
+  /** Domain or suffix (e.g. `api.weixin.qq.com`). */
+  domain: string;
+  /** `'active'` = follow currently selected dedicated exit; `<exitId>` = pin to a specific exit. */
+  exitId: 'active' | string;
+}
+
 export interface Profile {
   version: 2;
   subscriptions: Subscription[];
@@ -53,6 +60,8 @@ export interface Profile {
   clashSecret: string;
   directDomains: string[];
   exitDomains: string[];
+  /** Domains forced through the active exit or pinned to a specific dedicated exit (incl. CN domains like `api.weixin.qq.com`). */
+  pinnedDomains: PinnedDomain[];
   /** Selected preset IDs (from `AIRPORT_PRESETS`) that go via airport in `ai_split` mode. */
   airportPresets: string[];
   /** Custom domain suffixes that go via airport in `ai_split` mode. */
@@ -87,6 +96,7 @@ export function defaultProfile(): Profile {
     clashSecret: randomSecret(),
     directDomains: [],
     exitDomains: [],
+    pinnedDomains: [],
     airportPresets: [],
     airportDomains: [],
     allowLan: false,
@@ -129,6 +139,24 @@ export function parseProfile(raw: string | null): Profile {
       p.overseasMode === 'airport' || p.overseasMode === 'ai_split' || p.overseasMode === 'exit'
         ? p.overseasMode
         : 'exit';
+    const seenPinned = new Set<string>();
+    const pinnedDomains: PinnedDomain[] = [];
+    if (Array.isArray(p.pinnedDomains)) {
+      for (const item of p.pinnedDomains) {
+        const d = String(item?.domain ?? '').trim().replace(/^\*?\./, '');
+        if (!d || seenPinned.has(d)) continue;
+        seenPinned.add(d);
+        pinnedDomains.push({ domain: d, exitId: String(item?.exitId || 'active') });
+      }
+    }
+    if (Array.isArray(p.exitDomains)) {
+      for (const rawD of p.exitDomains) {
+        const d = String(rawD ?? '').trim().replace(/^\*?\./, '');
+        if (!d || seenPinned.has(d)) continue;
+        seenPinned.add(d);
+        pinnedDomains.push({ domain: d, exitId: 'active' });
+      }
+    }
     return {
       ...base,
       ...p,
@@ -136,6 +164,8 @@ export function parseProfile(raw: string | null): Profile {
       exits,
       selectedExitId,
       overseasMode,
+      pinnedDomains,
+      exitDomains: pinnedDomains.map((x) => x.domain),
       airportPresets: Array.isArray(p.airportPresets) ? p.airportPresets : [],
       airportDomains: Array.isArray(p.airportDomains) ? p.airportDomains : [],
       ports: { ...base.ports, ...p.ports },
@@ -174,6 +204,19 @@ export function buildConfig(p: Profile, opts?: { standalone?: boolean }) {
     throw new Error('请先在「出口 IP」页添加至少一个独享出口，或切换为「直连机场」模式');
   }
   const enforceLock = p.overseasMode !== 'airport';
+  const grouped = new Map<string, string[]>();
+  for (const item of p.pinnedDomains ?? []) {
+    const d = item.domain.trim().replace(/^\*?\./, '');
+    if (!d) continue;
+    const key = item.exitId || 'active';
+    const arr = grouped.get(key) ?? [];
+    arr.push(d);
+    grouped.set(key, arr);
+  }
+  const pinnedExitRules: PinnedExitRuleSpec[] = Array.from(grouped.entries()).map(([exitId, domains]) => ({
+    exitId,
+    domains,
+  }));
   return generateConfig({
     relayNodes: relays,
     exits: p.exits.map((e) => ({ id: e.id, name: e.name, node: e.node, relayMode: e.relayMode })),
@@ -185,7 +228,7 @@ export function buildConfig(p: Profile, opts?: { standalone?: boolean }) {
     ruleDir: HELPER_RULE_DIR,
     dataDir: HELPER_DATA_DIR,
     directDomains: p.directDomains,
-    exitDomains: p.exitDomains,
+    pinnedExitRules,
     airportDomains: resolveAirportDomains(p.airportPresets, p.airportDomains),
     allowLan: p.allowLan,
     remoteDns: p.remoteDns,

@@ -47,6 +47,13 @@ export interface ExitNodeSpec {
   relayMode: RelayMode;
 }
 
+export interface PinnedExitRuleSpec {
+  /** Domain suffixes (exact domain and subdomains) that must route through the target exit. */
+  domains: string[];
+  /** `'active'` = follow currently selected exit (`TAGS.exit`), or a specific `ExitNodeSpec.id`. */
+  exitId: 'active' | string;
+}
+
 export interface GenerateOptions {
   /** Airport nodes used as transit hop or direct overseas proxy. */
   relayNodes: ProxyNode[];
@@ -70,8 +77,10 @@ export interface GenerateOptions {
   dataDir: string;
   /** Extra domain suffixes that must go direct. */
   directDomains?: string[];
-  /** Extra domain suffixes that must go through the dedicated exit. */
+  /** Extra domain suffixes that must go through the currently active dedicated exit. */
   exitDomains?: string[];
+  /** Per-domain rules routed through either the active exit (`'active'`) or a specific exit ID. */
+  pinnedExitRules?: PinnedExitRuleSpec[];
   /** Domain suffixes explicitly selected to bypass the dedicated exit and use the airport directly in `ai_split` mode. */
   airportDomains?: string[];
   /** Allow LAN devices to use the mixed port. */

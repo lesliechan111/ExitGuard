@@ -78,6 +78,7 @@ function spawnClient(mode: OverseasMode, basePort: number, withExits = true, air
       : [],
     selectedExitId: 'e1',
     overseasMode: mode,
+    pinnedExitRules: withExits ? [{ exitId: 'e1', domains: ['api.weixin.qq.com'] }] : undefined,
     airportDomains,
     dnsMode: 'fakeip',
     ports: { mixed: basePort, probe: basePort + 1, clash: basePort + 2 },
@@ -154,7 +155,14 @@ async function main() {
   await clash(27892, 'PUT', '/proxies/exit', { name: 'exit-e2' });
   const r2 = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://claude.ai/ip']);
   const probe2 = await curl(['-x', 'socks5h://127.0.0.1:27891', 'http://api.ipify.org/']);
+  const wxPinned = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://api.weixin.qq.com/ip']);
+  const qqDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://www.qq.com/ip']);
   check('multi-exit hot switch: traffic & probe move to Exit 2', r2.out === 'EXIT_2_EGRESS' && probe2.out === 'EXIT_2_EGRESS', r2.out);
+  check(
+    'pinned CN domain: api.weixin.qq.com stays pinned to Exit 1 even after main exit switches to Exit 2, while www.qq.com goes CN direct',
+    wxPinned.out === 'EXIT_1_EGRESS' && qqDirect.out === 'CN_DIRECT',
+    `wx=${wxPinned.out} qq=${qqDirect.out}`,
+  );
 
   // Kill Exit 2 while Relay AND Exit 1 stay UP -> must NEVER fall back to Relay or auto-jump to Exit 1!
   exit2.kill('SIGKILL');

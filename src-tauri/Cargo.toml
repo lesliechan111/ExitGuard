@@ -1,6 +1,6 @@
 [package]
 name = "exitguard"
-version = "0.2.1"
+version = "0.2.2"
 description = "出口守护 ExitGuard — 一体化海外出口代理客户端"
 edition = "2021"
 license = "GPL-3.0-or-later"
