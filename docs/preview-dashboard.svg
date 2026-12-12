@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 690" width="1100" height="690" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif">
+  <defs>
+    <radialGradient id="heroOk" cx="0%" cy="0%" r="120%">
+      <stop offset="0%" stop-color="#0f3527"/>
+      <stop offset="65%" stop-color="#121722"/>
+    </radialGradient>
+    <linearGradient id="btnGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="modeActive" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#102a20"/>
+      <stop offset="100%" stop-color="#0f1f19"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Window shell -->
+  <rect width="1100" height="690" rx="16" fill="#0b0e14" stroke="#232b3b" stroke-width="1.5"/>
+
+  <!-- Sidebar -->
+  <path d="M16 1h196v688H16a15 15 0 0 1-15-15V16A15 15 0 0 1 16 1z" fill="#0e121b"/>
+  <line x1="212" y1="1" x2="212" y2="689" stroke="#232b3b"/>
+
+  <!-- macOS traffic lights -->
+  <circle cx="26" cy="24" r="6" fill="#ff5f57"/>
+  <circle cx="46" cy="24" r="6" fill="#febc2e"/>
+  <circle cx="66" cy="24" r="6" fill="#28c840"/>
+
+  <!-- Brand -->
+  <circle cx="30" cy="68" r="6" fill="#34d399" filter="url(#glow)"/>
+  <text x="48" y="65" fill="#e6eaf2" font-size="16" font-weight="700">出口守护</text>
+  <text x="48" y="81" fill="#8a94a8" font-size="11" letter-spacing="1">ExitGuard</text>
+
+  <!-- Nav -->
+  <rect x="12" y="102" width="188" height="36" rx="10" fill="#171d2a"/>
+  <rect x="12" y="108" width="3" height="24" rx="1.5" fill="#34d399"/>
+  <text x="42" y="125" fill="#e6eaf2" font-size="14" font-weight="500">概览</text>
+  <text x="42" y="165" fill="#8a94a8" font-size="14">出口 IP</text>
+  <text x="42" y="205" fill="#8a94a8" font-size="14">机场订阅</text>
+  <text x="42" y="245" fill="#8a94a8" font-size="14">一键体检</text>
+  <text x="42" y="285" fill="#8a94a8" font-size="14">设置</text>
+
+  <!-- Sidebar foot -->
+  <rect x="18" y="644" width="60" height="24" rx="12" fill="#0f2e22"/>
+  <text x="48" y="660" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">已保护</text>
+  <rect x="86" y="644" width="72" height="24" rx="12" fill="#0f2e22"/>
+  <text x="122" y="660" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">断网保护</text>
+
+  <!-- Hero Banner -->
+  <rect x="240" y="28" width="832" height="106" rx="18" fill="url(#heroOk)" stroke="#1d4d3a"/>
+  <path d="M292 48l-22 8v15c0 13.5 9 23 22 27 13-4 22-13.5 22-27V56l-22-8z" fill="#0f3d2c" stroke="#34d399" stroke-width="2.5"/>
+  <path d="M282 74l7 7 13-14" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="336" y="73" fill="#e6eaf2" font-size="24" font-weight="700">已保护 · 按需分流</text>
+  <text x="336" y="99" fill="#9fb0c7" font-size="14">默认所有海外已锁定在「美国原生住宅 01」，仅已勾选服务走机场直出</text>
+  <rect x="966" y="57" width="82" height="46" rx="12" fill="#2a1219" stroke="#5a1e2c"/>
+  <text x="1007" y="85" fill="#fda4af" font-size="15" font-weight="600" text-anchor="middle">断开</text>
+
+  <!-- 3-Mode Switcher -->
+  <rect x="240" y="148" width="268" height="62" rx="12" fill="#121722" stroke="#232b3b"/>
+  <text x="256" y="174" fill="#e6eaf2" font-size="14" font-weight="600">全部走独享出口</text>
+  <text x="256" y="195" fill="#8a94a8" font-size="12">所有海外锁死在选中出口 IP</text>
+
+  <rect x="522" y="148" width="268" height="62" rx="12" fill="url(#modeActive)" stroke="#216e51"/>
+  <text x="538" y="174" fill="#34d399" font-size="14" font-weight="600">按需分流走机场</text>
+  <text x="538" y="195" fill="#8a94a8" font-size="12">默认海外走独享 IP，仅勾选项走机场</text>
+
+  <rect x="804" y="148" width="268" height="62" rx="12" fill="#121722" stroke="#232b3b"/>
+  <text x="820" y="174" fill="#e6eaf2" font-size="14" font-weight="600">直连机场</text>
+  <text x="820" y="195" fill="#8a94a8" font-size="12">全部海外走机场，不消耗独享流量</text>
+
+  <!-- Topology Chain Card -->
+  <rect x="240" y="224" width="832" height="162" rx="14" fill="#121722" stroke="#232b3b"/>
+  <circle cx="298" cy="292" r="7" fill="#4b5568"/>
+  <text x="298" y="317" fill="#e6eaf2" font-size="14" font-weight="600" text-anchor="middle">本机</text>
+  <text x="298" y="335" fill="#8a94a8" font-size="11" text-anchor="middle">TUN 全局接管</text>
+
+  <!-- Branch 1: CN Direct -->
+  <line x1="352" y1="252" x2="404" y2="252" stroke="#2c3547" stroke-width="2"/>
+  <rect x="418" y="239" width="142" height="26" rx="8" fill="#171d2a"/>
+  <text x="489" y="256" fill="#8a94a8" font-size="12" text-anchor="middle">国内域名 / IP → 直连</text>
+
+  <!-- Branch 2: Default Overseas via Dedicated Exit -->
+  <line x1="352" y1="304" x2="404" y2="304" stroke="#34d399" stroke-width="2.5"/>
+  <circle cx="468" cy="292" r="7" fill="#60a5fa"/>
+  <text x="468" y="315" fill="#e6eaf2" font-size="13" font-weight="600" text-anchor="middle">机场中转</text>
+  <text x="468" y="332" fill="#8a94a8" font-size="11" text-anchor="middle">自动 · 日本 BGP 01</text>
+
+  <text x="548" y="308" fill="#4b5568" font-size="15">→</text>
+  <circle cx="642" cy="292" r="7" fill="#34d399" filter="url(#glow)"/>
+  <text x="642" y="315" fill="#e6eaf2" font-size="13" font-weight="600" text-anchor="middle">美国原生住宅 01</text>
+  <text x="642" y="332" fill="#34d399" font-size="11" font-family="ui-monospace, Menlo, monospace" text-anchor="middle">203.0.113.10</text>
+
+  <text x="738" y="308" fill="#4b5568" font-size="15">→</text>
+  <circle cx="835" cy="292" r="7" fill="#4b5568"/>
+  <text x="835" y="315" fill="#e6eaf2" font-size="13" font-weight="600" text-anchor="middle">默认全部海外</text>
+  <text x="835" y="332" fill="#8a94a8" font-size="11" text-anchor="middle">Claude · ChatGPT · Google …</text>
+
+  <!-- Branch 3: Selected Airport Offload -->
+  <line x1="352" y1="356" x2="404" y2="356" stroke="#60a5fa" stroke-width="2"/>
+  <circle cx="468" cy="356" r="6" fill="#60a5fa"/>
+  <text x="518" y="360" fill="#e6eaf2" font-size="12" font-weight="600">机场直出</text>
+  <text x="585" y="360" fill="#4b5568" font-size="14">→</text>
+  <text x="610" y="360" fill="#9fb0c7" font-size="12">已选分流服务：YouTube · GitHub/开发包 · HuggingFace</text>
+
+  <!-- 3 Status Cards -->
+  <rect x="240" y="400" width="268" height="132" rx="14" fill="#121722" stroke="#232b3b"/>
+  <text x="258" y="426" fill="#e6eaf2" font-size="14" font-weight="600">出口锁定</text>
+  <text x="258" y="454" fill="#8a94a8" font-size="13">锁定 IP</text>
+  <text x="490" y="454" fill="#e6eaf2" font-size="13" font-family="ui-monospace, Menlo, monospace" text-anchor="end">203.0.113.10</text>
+  <text x="258" y="480" fill="#8a94a8" font-size="13">实际出口</text>
+  <text x="490" y="480" fill="#34d399" font-size="13" font-family="ui-monospace, Menlo, monospace" text-anchor="end">203.0.113.10</text>
+  <text x="258" y="506" fill="#8a94a8" font-size="13">状态</text>
+  <text x="490" y="506" fill="#34d399" font-size="13" text-anchor="end">持续守护 · 零回落</text>
+
+  <rect x="522" y="400" width="268" height="132" rx="14" fill="#121722" stroke="#232b3b"/>
+  <text x="540" y="426" fill="#e6eaf2" font-size="14" font-weight="600">断网保护</text>
+  <text x="540" y="452" fill="#8a94a8" font-size="12">macOS pf 系统防火墙级 Kill Switch：</text>
+  <text x="540" y="471" fill="#8a94a8" font-size="12">内核异常或重启均禁止绕过隧道裸连。</text>
+  <text x="540" y="508" fill="#34d399" font-size="13" font-weight="600">已生效</text>
+  <rect x="728" y="492" width="44" height="24" rx="12" fill="#10b981"/>
+  <circle cx="759" cy="504" r="9" fill="#ffffff"/>
+
+  <rect x="804" y="400" width="268" height="132" rx="14" fill="#121722" stroke="#232b3b"/>
+  <text x="822" y="426" fill="#e6eaf2" font-size="14" font-weight="600">防泄漏与反指纹</text>
+  <text x="822" y="454" fill="#8a94a8" font-size="13">系统 DNS</text>
+  <text x="1054" y="454" fill="#34d399" font-size="13" text-anchor="end">已接管 · 真实 DoH</text>
+  <text x="822" y="480" fill="#8a94a8" font-size="13">IPv6</text>
+  <text x="1054" y="480" fill="#34d399" font-size="13" text-anchor="end">隧道接管并阻断</text>
+  <text x="822" y="506" fill="#8a94a8" font-size="13">QUIC</text>
+  <text x="1054" y="506" fill="#34d399" font-size="13" text-anchor="end">独享出口已禁用</text>
+
+  <!-- Bottom Multi-Exit & Relay Switchers -->
+  <rect x="240" y="546" width="408" height="122" rx="14" fill="#121722" stroke="#232b3b"/>
+  <text x="258" y="572" fill="#e6eaf2" font-size="14" font-weight="600">独享出口选择（手动秒切 · 不自动跳 IP）</text>
+  <rect x="254" y="584" width="380" height="32" rx="8" fill="#0f241c" stroke="#1f5a43"/>
+  <text x="268" y="605" fill="#e6eaf2" font-size="13">美国原生住宅 01 (203.0.113.10)</text>
+  <rect x="578" y="591" width="44" height="18" rx="5" fill="#1e2636"/>
+  <text x="600" y="604" fill="#a7b3c9" font-size="11" text-anchor="middle">socks</text>
+  <text x="268" y="643" fill="#8a94a8" font-size="13">备用 VPS 出口 (198.51.100.24)</text>
+  <rect x="578" y="629" width="44" height="18" rx="5" fill="#1e2636"/>
+  <text x="600" y="642" fill="#a7b3c9" font-size="11" text-anchor="middle">vless</text>
+
+  <rect x="664" y="546" width="408" height="122" rx="14" fill="#121722" stroke="#232b3b"/>
+  <text x="682" y="572" fill="#e6eaf2" font-size="14" font-weight="600">机场中转节点</text>
+  <rect x="678" y="584" width="380" height="32" rx="8" fill="#0f241c" stroke="#1f5a43"/>
+  <text x="692" y="605" fill="#e6eaf2" font-size="13">自动选择（延迟最低）</text>
+  <text x="1042" y="605" fill="#34d399" font-size="12" font-family="ui-monospace, Menlo, monospace" text-anchor="end">42ms</text>
+  <text x="692" y="643" fill="#8a94a8" font-size="13">日本东京 BGP 01</text>
+  <text x="1042" y="643" fill="#34d399" font-size="12" font-family="ui-monospace, Menlo, monospace" text-anchor="end">42ms</text>
+</svg>

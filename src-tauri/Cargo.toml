@@ -1,0 +1,22 @@
+[package]
+name = "exitguard"
+version = "0.2.1"
+description = "出口守护 ExitGuard — 一体化海外出口代理客户端"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "exitguard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "time", "macros", "rt-multi-thread"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+anyhow = "1"
+futures = "0.3"

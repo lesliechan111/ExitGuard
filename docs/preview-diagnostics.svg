@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 500" width="1100" height="500" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif">
+  <rect width="1100" height="500" rx="16" fill="#0b0e14" stroke="#232b3b" stroke-width="1.5"/>
+
+  <text x="34" y="46" fill="#e6eaf2" font-size="22" font-weight="700">一键体检</text>
+  <text x="136" y="46" fill="#8a94a8" font-size="13">从本机真实发起请求，结果等同于浏览器和终端应用看到的真实网络特征</text>
+
+  <!-- Row 1 -->
+  <rect x="34" y="70" width="506" height="126" rx="14" fill="#121722" stroke="#1d3d30"/>
+  <text x="54" y="98" fill="#e6eaf2" font-size="14" font-weight="600">出口 IP</text>
+  <rect x="472" y="81" width="48" height="22" rx="11" fill="#0f2e22"/>
+  <text x="496" y="96" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">通过</text>
+  <text x="54" y="128" fill="#8a94a8" font-size="13">海外网站看到</text>
+  <text x="520" y="128" fill="#e6eaf2" font-size="13" font-family="ui-monospace, Menlo, monospace" text-anchor="end">203.0.113.10</text>
+  <text x="54" y="154" fill="#8a94a8" font-size="13">锁定 IP</text>
+  <text x="520" y="154" fill="#e6eaf2" font-size="13" font-family="ui-monospace, Menlo, monospace" text-anchor="end">203.0.113.10</text>
+  <text x="54" y="180" fill="#8a94a8" font-size="13">位置 / 时区</text>
+  <text x="520" y="180" fill="#e6eaf2" font-size="13" text-anchor="end">United States · Houston · America/Chicago</text>
+
+  <rect x="560" y="70" width="506" height="126" rx="14" fill="#121722" stroke="#1d3d30"/>
+  <text x="580" y="98" fill="#e6eaf2" font-size="14" font-weight="600">IP 纯净度</text>
+  <rect x="998" y="81" width="48" height="22" rx="11" fill="#0f2e22"/>
+  <text x="1022" y="96" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">通过</text>
+  <text x="580" y="124" fill="#8a94a8" font-size="13">运营商</text>
+  <text x="1046" y="124" fill="#e6eaf2" font-size="13" text-anchor="end">RCN · Aspen Networks</text>
+  <text x="580" y="148" fill="#8a94a8" font-size="13">ASN / 类型</text>
+  <text x="1046" y="148" fill="#e6eaf2" font-size="13" text-anchor="end">AS6079 · 住宅家宽 · 原生 IP</text>
+  <text x="580" y="172" fill="#8a94a8" font-size="13">欺诈风险分</text>
+  <text x="1046" y="172" fill="#34d399" font-size="13" font-weight="600" text-anchor="end">7 / 100（纯净）</text>
+
+  <!-- Row 2 -->
+  <rect x="34" y="212" width="506" height="120" rx="14" fill="#121722" stroke="#1d3d30"/>
+  <text x="54" y="240" fill="#e6eaf2" font-size="14" font-weight="600">国内外分流</text>
+  <rect x="472" y="223" width="48" height="22" rx="11" fill="#0f2e22"/>
+  <text x="496" y="238" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">通过</text>
+  <text x="54" y="272" fill="#8a94a8" font-size="13">国内网站看到</text>
+  <text x="520" y="272" fill="#e6eaf2" font-size="13" font-family="ui-monospace, Menlo, monospace" text-anchor="end">198.51.100.88（本地运营商直连）</text>
+  <text x="54" y="304" fill="#8a94a8" font-size="12">国内 IP 与海外出口 IP 完全分离，国内应用访问不绕路。</text>
+
+  <rect x="560" y="212" width="506" height="120" rx="14" fill="#121722" stroke="#1d3d30"/>
+  <text x="580" y="240" fill="#e6eaf2" font-size="14" font-weight="600">DNS 泄漏</text>
+  <rect x="998" y="223" width="48" height="22" rx="11" fill="#0f2e22"/>
+  <text x="1022" y="238" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">通过</text>
+  <text x="580" y="272" fill="#8a94a8" font-size="13">实际出口解析 DNS</text>
+  <text x="1046" y="272" fill="#e6eaf2" font-size="13" font-family="ui-monospace, Menlo, monospace" text-anchor="end">172.70.114.2 · United States (Cloudflare)</text>
+  <text x="580" y="304" fill="#8a94a8" font-size="12">经独享出口加密查询，零本地运营商 DNS 泄漏。</text>
+
+  <!-- Row 3 -->
+  <rect x="34" y="348" width="506" height="120" rx="14" fill="#121722" stroke="#1d3d30"/>
+  <text x="54" y="376" fill="#e6eaf2" font-size="14" font-weight="600">IPv6 泄漏</text>
+  <rect x="472" y="359" width="48" height="22" rx="11" fill="#0f2e22"/>
+  <text x="496" y="374" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">通过</text>
+  <text x="54" y="408" fill="#8a94a8" font-size="13">IPv6 直连测试</text>
+  <text x="520" y="408" fill="#e6eaf2" font-size="13" text-anchor="end">不可达（安全）</text>
+  <text x="54" y="440" fill="#8a94a8" font-size="12">双栈网络下 IPv6 流量已被隧道接管并阻断，不会经运营商直出。</text>
+
+  <rect x="560" y="348" width="506" height="120" rx="14" fill="#121722" stroke="#1d3d30"/>
+  <text x="580" y="376" fill="#e6eaf2" font-size="14" font-weight="600">WebRTC 泄漏</text>
+  <rect x="998" y="359" width="48" height="22" rx="11" fill="#0f2e22"/>
+  <text x="1022" y="374" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">通过</text>
+  <text x="580" y="408" fill="#8a94a8" font-size="13">STUN 公网地址</text>
+  <text x="1046" y="408" fill="#e6eaf2" font-size="13" text-anchor="end">无本地公网地址暴露（安全）</text>
+  <text x="580" y="440" fill="#8a94a8" font-size="12">网页无法通过 STUN 探测到真实出口之外的本地 IP。</text>
+</svg>

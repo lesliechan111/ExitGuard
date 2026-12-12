@@ -1,0 +1,33 @@
+{
+  "name": "exitguard",
+  "private": true,
+  "version": "0.2.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "prepare:bins": "bash scripts/prepare-binaries.sh",
+    "build:helper": "bash scripts/build-helper.sh",
+    "test:integration": "vite-node scripts/integration.ts",
+    "app:dev": "npm run prepare:bins && npm run build:helper && tauri dev",
+    "app:build": "npm run prepare:bins && npm run build:helper -- --release && tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "react": "^19",
+    "react-dom": "^19",
+    "yaml": "^2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "typescript": "^5",
+    "vite": "^7",
+    "vitest": "^3"
+  }
+}

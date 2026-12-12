@@ -1,0 +1,7 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+src-tauri/binaries/
+src-tauri/resources/rules/*.srs
+.DS_Store

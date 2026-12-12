@@ -1,0 +1,218 @@
+import { generateConfig } from '../core/config';
+import { HELPER_DATA_DIR, HELPER_RULE_DIR } from '../core/paths';
+import { resolveAirportDomains } from '../core/presets';
+import { dedupeNames } from '../core/subscription';
+import type { DnsMode, OverseasMode, ProxyNode, RelayMode } from '../core/types';
+
+export interface SubUserInfo {
+  upload?: number;
+  download?: number;
+  total?: number;
+  expire?: number;
+}
+
+export interface Subscription {
+  id: string;
+  name: string;
+  url?: string;
+  nodes: ProxyNode[];
+  updatedAt: number;
+  userinfo?: SubUserInfo;
+  errors?: number;
+}
+
+export interface ExitConfig {
+  input: string;
+  plainAs: 'socks' | 'http';
+  node?: ProxyNode;
+  expectedIp: string;
+}
+
+export interface ExitItem {
+  id: string;
+  name: string;
+  input: string;
+  plainAs: 'socks' | 'http';
+  node: ProxyNode;
+  /** Pinned egress IP for this specific exit. Empty = auto-pin on first check. */
+  expectedIp: string;
+  /** Whether this exit connects via the airport relay or directly from local network. */
+  relayMode: RelayMode;
+}
+
+export interface Profile {
+  version: 2;
+  subscriptions: Subscription[];
+  exits: ExitItem[];
+  selectedExitId: string;
+  overseasMode: OverseasMode;
+  /** Default relayMode for newly created exits (and legacy fallback). */
+  relayMode: RelayMode;
+  relaySelected: string;
+  ports: { mixed: number; probe: number; clash: number };
+  clashSecret: string;
+  directDomains: string[];
+  exitDomains: string[];
+  /** Selected preset IDs (from `AIRPORT_PRESETS`) that go via airport in `ai_split` mode. */
+  airportPresets: string[];
+  /** Custom domain suffixes that go via airport in `ai_split` mode. */
+  airportDomains: string[];
+  allowLan: boolean;
+  remoteDns: 'cloudflare' | 'google' | 'quad9';
+  dnsMode: DnsMode;
+  checkInterval: number;
+  onboarded: boolean;
+}
+
+function randomSecret(): string {
+  const a = new Uint8Array(18);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function newId(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+export function defaultProfile(): Profile {
+  return {
+    version: 2,
+    subscriptions: [],
+    exits: [],
+    selectedExitId: '',
+    overseasMode: 'exit',
+    relayMode: 'airport',
+    relaySelected: 'auto',
+    ports: { mixed: 7890, probe: 17891, clash: 19090 },
+    clashSecret: randomSecret(),
+    directDomains: [],
+    exitDomains: [],
+    airportPresets: [],
+    airportDomains: [],
+    allowLan: false,
+    remoteDns: 'cloudflare',
+    dnsMode: 'realip',
+    checkInterval: 30,
+    onboarded: false,
+  };
+}
+
+export function parseProfile(raw: string | null): Profile {
+  const base = defaultProfile();
+  if (!raw) return base;
+  try {
+    const p = JSON.parse(raw);
+    let exits: ExitItem[] = Array.isArray(p.exits) ? p.exits.filter((e: any) => e && e.node) : [];
+    // Seamless migration from v1 single-exit profile.json
+    if (exits.length === 0 && p.exit?.node) {
+      const id = 'default';
+      const n: ProxyNode = p.exit.node;
+      const customName =
+        n.name && n.name !== '独享出口' ? n.name : `独享出口 (${n.server})`;
+      exits = [
+        {
+          id,
+          name: customName,
+          input: String(p.exit.input ?? ''),
+          plainAs: p.exit.plainAs === 'http' ? 'http' : 'socks',
+          node: n,
+          expectedIp: String(p.exit.expectedIp ?? ''),
+          relayMode: p.relayMode === 'none' ? 'none' : 'airport',
+        },
+      ];
+    }
+    const selectedExitId =
+      exits.some((e) => e.id === p.selectedExitId)
+        ? p.selectedExitId
+        : exits[0]?.id ?? '';
+    const overseasMode: OverseasMode =
+      p.overseasMode === 'airport' || p.overseasMode === 'ai_split' || p.overseasMode === 'exit'
+        ? p.overseasMode
+        : 'exit';
+    return {
+      ...base,
+      ...p,
+      version: 2,
+      exits,
+      selectedExitId,
+      overseasMode,
+      airportPresets: Array.isArray(p.airportPresets) ? p.airportPresets : [],
+      airportDomains: Array.isArray(p.airportDomains) ? p.airportDomains : [],
+      ports: { ...base.ports, ...p.ports },
+    };
+  } catch {
+    return base;
+  }
+}
+
+export function allRelayNodes(p: Profile): ProxyNode[] {
+  return dedupeNames(p.subscriptions.flatMap((s) => s.nodes));
+}
+
+export function activeExit(p: Profile): ExitItem | undefined {
+  return p.exits.find((e) => e.id === p.selectedExitId) ?? p.exits[0];
+}
+
+export function checkReady(p: Profile): { ok: boolean; label?: string; target?: 'exit' | 'nodes' } {
+  const relays = allRelayNodes(p);
+  const curExit = activeExit(p);
+  if (p.overseasMode === 'airport') {
+    if (relays.length === 0) return { ok: false, label: '添加机场订阅', target: 'nodes' };
+    return { ok: true };
+  }
+  if (!curExit) return { ok: false, label: '添加独享出口', target: 'exit' };
+  if ((p.overseasMode === 'ai_split' || curExit.relayMode === 'airport') && relays.length === 0) {
+    return { ok: false, label: '添加机场订阅', target: 'nodes' };
+  }
+  return { ok: true };
+}
+
+export function buildConfig(p: Profile, opts?: { standalone?: boolean }) {
+  const relays = allRelayNodes(p);
+  const curExit = activeExit(p);
+  if (p.overseasMode !== 'airport' && !curExit) {
+    throw new Error('请先在「出口 IP」页添加至少一个独享出口，或切换为「直连机场」模式');
+  }
+  const enforceLock = p.overseasMode !== 'airport';
+  return generateConfig({
+    relayNodes: relays,
+    exits: p.exits.map((e) => ({ id: e.id, name: e.name, node: e.node, relayMode: e.relayMode })),
+    selectedExitId: curExit?.id,
+    overseasMode: p.overseasMode,
+    relaySelected: p.relaySelected,
+    ports: p.ports,
+    clashSecret: p.clashSecret,
+    ruleDir: HELPER_RULE_DIR,
+    dataDir: HELPER_DATA_DIR,
+    directDomains: p.directDomains,
+    exitDomains: p.exitDomains,
+    airportDomains: resolveAirportDomains(p.airportPresets, p.airportDomains),
+    allowLan: p.allowLan,
+    remoteDns: p.remoteDns,
+    dnsMode: p.dnsMode ?? 'realip',
+    startInLockdown: enforceLock && !opts?.standalone,
+  });
+}
+
+export function parseUserInfo(header?: string | null): SubUserInfo | undefined {
+  if (!header) return undefined;
+  const out: SubUserInfo = {};
+  for (const part of header.split(';')) {
+    const [k, v] = part.split('=').map((s) => s.trim());
+    const n = Number(v);
+    if (k && Number.isFinite(n)) (out as any)[k] = n;
+  }
+  return out;
+}
+
+export function formatBytes(n?: number): string {
+  if (n == null || !Number.isFinite(n)) return '-';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
