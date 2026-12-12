@@ -19,7 +19,7 @@
 
 Download the latest installer from [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest):
 
-- **DMG Installer**: [`ExitGuard_0.2.1_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.1/ExitGuard_0.2.1_aarch64.dmg) (macOS 12+ · Apple Silicon M1/M2/M3/M4)
+- **DMG Installer**: [`ExitGuard_0.2.2_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.2/ExitGuard_0.2.2_aarch64.dmg) (macOS 12+ · Apple Silicon M1/M2/M3/M4)
 
 Because the binary is not notarized with an Apple Developer ID yet, clear the macOS quarantine attribute once after dragging `ExitGuard.app` into `/Applications`:
 

@@ -19,7 +19,7 @@
 
 前往 [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest) 下载最新版安装包：
 
-- **DMG 安装镜像**：[`ExitGuard_0.2.1_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.1/ExitGuard_0.2.1_aarch64.dmg)（macOS 12+ · Apple Silicon M1/M2/M3/M4）
+- **DMG 安装镜像**：[`ExitGuard_0.2.2_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.2/ExitGuard_0.2.2_aarch64.dmg)（macOS 12+ · Apple Silicon M1/M2/M3/M4）
 
 1. 双击打开 `.dmg`，将 **ExitGuard.app** 拖入 `/Applications`（应用程序）。
 2. 因安装包暂未附加 Apple Developer ID 公证，从浏览器下载后首次启动若提示「无法验证开发者 / 已损坏」，在终端执行一次：
