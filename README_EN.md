@@ -2,12 +2,13 @@
 
 [简体中文](README.md) | **English**
 
+![Version](https://img.shields.io/badge/version-v0.2.3-10b981)
 ![Platform](https://img.shields.io/badge/platform-macOS%2012%2B%20(Apple%20Silicon)-111827)
-![Core](https://img.shields.io/badge/core-sing--box%201.14-10b981)
+![Core](https://img.shields.io/badge/core-sing--box%201.14-059669)
 ![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20React%20%2B%20Rust-3b82f6)
 ![License](https://img.shields.io/badge/license-GPL--3.0-f59e0b)
 
-**ExitGuard** is a macOS chain-proxy and egress-IP lock client built with **Tauri 2** and **sing-box**. Paste a transit subscription plus one or more dedicated landing proxies (such as static residential SOCKS5/HTTP or VLESS/Trojan endpoints) — ExitGuard automatically builds the two-hop chain, locks your egress IP with **zero silent fallback**, enforces a macOS `pf` firewall Kill Switch, and prevents DNS, IPv6, QUIC, and WebRTC leaks.
+**ExitGuard** is a macOS chain-proxy and egress-IP lock client built with **Tauri 2**, **Rust**, and **sing-box 1.14**. Paste a transit subscription plus one or more dedicated landing proxies (such as static residential SOCKS5/HTTP or VLESS/Trojan endpoints) — ExitGuard automatically builds the two-hop chain, locks your egress IP with **zero silent fallback**, pins specific domains (including IP-whitelisted domestic APIs) to dedicated exits, enforces a macOS `pf` firewall Kill Switch, and prevents DNS, IPv6, QUIC, and WebRTC leaks.
 
 > **Disclaimer:** ExitGuard is strictly a client-side proxy configuration and leak-prevention tool. It does not provide, bundle, endorse, or sell any proxy servers or network services.
 
@@ -17,9 +18,10 @@
 
 ## Download (macOS Apple Silicon)
 
-Download the latest installer from [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest):
+Download the latest release (`v0.2.3`, macOS 12+ · Apple Silicon M1/M2/M3/M4) from [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest):
 
-- **DMG Installer**: [`ExitGuard_0.2.3_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.3/ExitGuard_0.2.3_aarch64.dmg) (macOS 12+ · Apple Silicon M1/M2/M3/M4)
+- **DMG Installer**: [`ExitGuard_0.2.3_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.3/ExitGuard_0.2.3_aarch64.dmg)
+- **App Archive**: [`ExitGuard_0.2.3_macos_aarch64_app.zip`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.3/ExitGuard_0.2.3_macos_aarch64_app.zip)
 
 Because the binary is not notarized with an Apple Developer ID yet, clear the macOS quarantine attribute once after dragging `ExitGuard.app` into `/Applications`:
 
@@ -27,18 +29,31 @@ Because the binary is not notarized with an Apple Developer ID yet, clear the ma
 sudo xattr -cr /Applications/ExitGuard.app
 ```
 
+Upgrading from `v0.2.1` or `v0.2.2` only requires replacing `ExitGuard.app` — no LaunchDaemon helper reinstall is needed.
+
 ## Key Features
 
 - **Zero-YAML Two-Hop Chaining**: Automatically chains `Transit Pool (auto latency-tested) -> Dedicated Exit IP` without hand-writing Clash `dialer-proxy` rules.
-- **Fail-Closed Exit IP Lock (Zero Fallback)**: Starts in `Lockdown` mode and continuously verifies your actual egress IP through an isolated probe inbound. If the exit IP drifts or goes offline, protected overseas traffic is immediately blocked and live connections are dropped — it **never** silently falls back to shared transit IPs.
-- **Multi-Exit Management & Sub-Second Hot Switching**: Save multiple dedicated exits, each pinned to its own expected egress IP. Switch manually in one click without tearing down TUN; ExitGuard never auto-hops between exits on failure.
+- **Fail-Closed Exit IP Lock (Zero Fallback)**: Starts in `Lockdown` mode and continuously verifies your actual egress IP through an isolated probe inbound (`127.0.0.1:17891`). If the exit IP drifts or goes offline, protected overseas traffic is immediately blocked and live connections are dropped — it **never** silently falls back to shared transit IPs.
+- **Multi-Exit Management & Sub-Second Hot Switching**: Save multiple dedicated exits, each pinned to its own expected egress IP and transit mode. Switch manually in one click without tearing down TUN; ExitGuard never auto-hops between exits on failure.
 - **Three Overseas Routing Modes**:
-  1. **All via Dedicated Exit**: Every non-CN request exits through your selected dedicated IP.
-  2. **Selective Transit Offload**: Defaults all overseas traffic (including OAuth, `accounts.google.com`, and unknown sites) to your locked dedicated exit, while offloading only the high-bandwidth presets/domains you explicitly check (e.g., YouTube video streams, Netflix/Twitch, GitHub/Docker/npm, HuggingFace weights, Steam/Epic).
-  3. **Direct Transit**: Routes all overseas traffic directly through your transit subscription without consuming metered residential bandwidth, while preserving DNS/IPv6 leak protection and the `pf` Kill Switch.
-- **Anti-Detect Real Remote DoH & Leak Prevention**: Defaults to encrypted remote DoH resolution through the exit (avoiding `198.18.0.0/15` Fake-IP blackhole fingerprints, with optional Fake-IP mode), overrides macOS system DNS, suppresses `HTTPS/SVCB` records, blocks public IPv6 & overseas QUIC, and arms a persistent macOS `pf` anchor (`com.apple/250.ExitGuard`).
-- **One-Click Diagnostics**: Built-in end-to-end checks for egress IP, multi-source ASN/ISP, Residential vs. Hosting & Native vs. Broadcast classification, 0–100 fraud score, domestic split routing, DNS leaks, IPv6 leaks, and WebRTC STUN leaks.
-- **10 Protocols Supported**: Shadowsocks (SIP002 / 2022 / plugins), VMess, VLESS (Reality / XTLS-Vision), Trojan, Hysteria2, TUIC, SOCKS5, HTTP(S), AnyTLS, WireGuard, plus vendor `host:port:user:pass` strings and Clash YAML / Base64 / sing-box JSON subscriptions.
+  1. **All via Dedicated Exit** *(default)*: Every non-CN request exits through your selected dedicated IP.
+  2. **Selective Transit Offload**: Keeps all overseas traffic (including Claude, ChatGPT, Google OAuth, and unknown sites) locked to your dedicated exit by default, offloading **only** the high-bandwidth presets or custom domains you explicitly select (YouTube, Streaming, GitHub/Dev, HuggingFace/Models, Gaming, Telegram).
+  3. **Direct Transit**: Routes all overseas traffic directly through your transit subscription without consuming metered residential bandwidth (works even with 0 dedicated exits configured), while preserving leak protection and the `pf` Kill Switch.
+- **Per-Domain Pinned Exit Rules & Exact / Wildcard Matching**:
+  - Force any specific domain (including domestic IP-whitelisted endpoints like `api.weixin.qq.com`) to either **follow the active exit** or stay **permanently pinned to a specific dedicated exit IP**, with instant live reload on save.
+  - Unified pattern syntax across Dashboard and Settings with **specificity-first ordering** (`exact` > deeper subdomain `suffix` > parent `suffix` > `wildcard` / `keyword`):
+    - `qpic.cn` or `*.qpic.cn` *(default)*: matches domain and all subdomains (`domain_suffix`)
+    - `=api.weixin.qq.com` or `full:api.weixin.qq.com`: exact hostname match only (`domain`)
+    - `img-*.qpic.cn` or `*.wx.*.qq.com`: wildcard pattern match (`domain_regex`)
+    - `*wxamedia*` or `keyword:wxamedia`: substring fuzzy match (`domain_keyword`)
+- **Three-Tier Split DNS & Anti-Detect Leak Prevention**:
+  - **Domestic Direct Domains**: Resolved via low-latency Tencent DNSPod (`119.29.29.29`) with built-in media CDN coverage (e.g. `qpic.cn`, `wxamedia.com`, `servicewechat.com`) for instant domestic image/video loading.
+  - **Proxy Server Hostnames**: Resolved via encrypted DoH (`https://223.5.5.5`) to prevent ISP UDP-53 hijacking.
+  - **Overseas & Protected Domains**: 100% resolved via encrypted remote DoH (Cloudflare / Google / Quad9) **inside the dedicated exit tunnel** using **Real-IP mode** by default (eliminating `198.18.0.0/15` Fake-IP blackhole fingerprints, with optional Fake-IP toggle).
+  - Global rule-0 `HTTPS/SVCB` suppression, macOS system DNS takeover, public IPv6 & overseas QUIC blocking, persistent macOS `pf` firewall Kill Switch (`com.apple/250.ExitGuard`, with seamless privileged subscription refresh even while armed), and competing VPN/TUN conflict detection.
+- **Multi-Source One-Click Diagnostics**: Built-in end-to-end checks for overseas & domestic split IPs, multi-source ISP/ASN, **Residential vs. Hosting** & **Native vs. Broadcast** classification, **0–100 fraud risk score**, multi-node DNS leak test, IPv6 leak test, and local WebRTC STUN leak test.
+- **10 Protocols Supported**: Shadowsocks (SIP002 / 2022 / `obfs-local` / `v2ray-plugin`), VMess, VLESS (Reality / XTLS-Vision), Trojan, Hysteria2, TUIC, SOCKS5, HTTP(S), AnyTLS, WireGuard, plus vendor `host:port:user:pass` strings and Clash YAML / Base64 / URI / sing-box JSON subscriptions.
 
 ## Build from Source
 
@@ -52,6 +67,10 @@ npm run test:integration
 npm run app:build
 ```
 
+## Uninstall System Service
+
+Open **Settings → System Service → Uninstall** inside ExitGuard to stop the core, flush the `pf` firewall anchor, restore original macOS DNS settings, and remove `/Library/LaunchDaemons/com.exitguard.helper.plist` in one click.
+
 ## License
 
-Licensed under [GPL-3.0-or-later](LICENSE).
+Built on [sing-box](https://github.com/SagerNet/sing-box) and licensed under [GPL-3.0-or-later](LICENSE).
