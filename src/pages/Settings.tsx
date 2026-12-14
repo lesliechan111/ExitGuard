@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { normalizeRuleInput } from '../core/domainRule';
 import { useStore } from '../lib/store';
 import { api, errMsg } from '../lib/api';
 import { buildConfig } from '../lib/profile';
 import { Toggle } from './Dashboard';
 
 function lines(v: string): string[] {
-  return v.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+  return Array.from(new Set(v.split(/[\n,]/).map((s) => normalizeRuleInput(s)).filter(Boolean)));
 }
 
 export default function Settings() {
@@ -65,19 +66,29 @@ export default function Settings() {
   };
 
   const saveRules = async () => {
-    const exitList = lines(viaExit).map((d) => d.replace(/^\*?\./, '').toLowerCase());
-    const prevTargets = new Map((profile.pinnedDomains ?? []).map((x) => [x.domain.toLowerCase(), x.exitId]));
-    const pinnedDomains = Array.from(new Set(exitList)).map((domain) => ({
+    const exitList = lines(viaExit);
+    const prevTargets = new Map<string, string>();
+    for (const x of profile.pinnedDomains ?? []) {
+      const norm = normalizeRuleInput(x.domain);
+      if (norm) prevTargets.set(norm, x.exitId);
+      prevTargets.set(x.domain.replace(/^=/, '').toLowerCase(), x.exitId);
+    }
+    const pinnedDomains = exitList.map((domain) => ({
       domain,
-      exitId: prevTargets.get(domain) ?? 'active',
+      exitId: prevTargets.get(domain) ?? prevTargets.get(domain.replace(/^=/, '')) ?? 'active',
     }));
+    const directList = lines(direct);
+    const airportList = lines(viaAirport);
     const nextProfile = {
       ...profile,
-      directDomains: lines(direct),
-      airportDomains: lines(viaAirport),
+      directDomains: directList,
+      airportDomains: airportList,
       exitDomains: pinnedDomains.map((x) => x.domain),
       pinnedDomains,
     };
+    setDirect(directList.join('\n'));
+    setViaAirport(airportList.join('\n'));
+    setViaExit(nextProfile.exitDomains.join('\n'));
     update(() => nextProfile);
     if (status?.running) {
       await connectWith(nextProfile);
@@ -110,10 +121,13 @@ export default function Settings() {
 
       <section className="card">
         <header>自定义分流</header>
+        <p className="muted small" style={{ marginTop: -4 }}>
+          每行一个规则：默认填 <code>qpic.cn</code> 或 <code>*.qpic.cn</code> 匹配该域名及所有子域名；加前缀 <code>=</code>（如 <code>=api.weixin.qq.com</code>）仅精确匹配单个域名；<code>*关键词*</code> 或 <code>img-*.qpic.cn</code> 为模糊通配。父子域名同时存在时，更具体的子域名自动优先。
+        </p>
         <div className="grid3">
           <div>
             <small className="muted">强制直连（国内漏网域名）</small>
-            <textarea className="input mono" rows={5} placeholder="example.cn" value={direct} onChange={(e) => setDirect(e.target.value)} />
+            <textarea className="input mono" rows={5} placeholder={'weixin.qq.com\nqpic.cn\n*wxamedia*'} value={direct} onChange={(e) => setDirect(e.target.value)} />
           </div>
           <div>
             <small className="muted">走机场直出（按需分流模式下生效）</small>
@@ -121,7 +135,7 @@ export default function Settings() {
           </div>
           <div>
             <small className="muted">强制走独享出口（优先级最高）</small>
-            <textarea className="input mono" rows={5} placeholder="claude.ai" value={viaExit} onChange={(e) => setViaExit(e.target.value)} />
+            <textarea className="input mono" rows={5} placeholder={'=api.weixin.qq.com\nclaude.ai'} value={viaExit} onChange={(e) => setViaExit(e.target.value)} />
           </div>
         </div>
         <div className="row"><span className="spacer" /><button className="btn primary" onClick={saveRules}>{status?.running ? '保存并立即生效' : '保存规则'}</button></div>
@@ -172,7 +186,7 @@ export default function Settings() {
       <section className="card">
         <header>关于</header>
         <p className="muted small">
-          出口守护 v{info?.app_version ?? info?.bundled_version ?? '0.2.2'} · 内核 sing-box · 本应用不提供任何代理节点。
+          出口守护 v{info?.app_version ?? info?.bundled_version ?? '0.2.3'} · 内核 sing-box · 本应用不提供任何代理节点。
           请遵守所在地法律法规及所用服务的使用条款；部分 AI 服务不支持中国大陆地区，经代理使用可能导致账号受限。
         </p>
       </section>

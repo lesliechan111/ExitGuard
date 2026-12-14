@@ -1,4 +1,5 @@
 import { generateConfig } from '../core/config';
+import { normalizeRuleInput } from '../core/domainRule';
 import { HELPER_DATA_DIR, HELPER_RULE_DIR } from '../core/paths';
 import { resolveAirportDomains } from '../core/presets';
 import { dedupeNames } from '../core/subscription';
@@ -143,7 +144,7 @@ export function parseProfile(raw: string | null): Profile {
     const pinnedDomains: PinnedDomain[] = [];
     if (Array.isArray(p.pinnedDomains)) {
       for (const item of p.pinnedDomains) {
-        const d = String(item?.domain ?? '').trim().replace(/^\*?\./, '');
+        const d = normalizeRuleInput(String(item?.domain ?? ''));
         if (!d || seenPinned.has(d)) continue;
         seenPinned.add(d);
         pinnedDomains.push({ domain: d, exitId: String(item?.exitId || 'active') });
@@ -151,12 +152,18 @@ export function parseProfile(raw: string | null): Profile {
     }
     if (Array.isArray(p.exitDomains)) {
       for (const rawD of p.exitDomains) {
-        const d = String(rawD ?? '').trim().replace(/^\*?\./, '');
+        const d = normalizeRuleInput(String(rawD ?? ''));
         if (!d || seenPinned.has(d)) continue;
         seenPinned.add(d);
         pinnedDomains.push({ domain: d, exitId: 'active' });
       }
     }
+    const directDomains = Array.isArray(p.directDomains)
+      ? Array.from(new Set(p.directDomains.map((d: any) => normalizeRuleInput(String(d ?? ''))).filter(Boolean)))
+      : [];
+    const airportDomains = Array.isArray(p.airportDomains)
+      ? Array.from(new Set(p.airportDomains.map((d: any) => normalizeRuleInput(String(d ?? ''))).filter(Boolean)))
+      : [];
     return {
       ...base,
       ...p,
@@ -164,10 +171,11 @@ export function parseProfile(raw: string | null): Profile {
       exits,
       selectedExitId,
       overseasMode,
+      directDomains,
       pinnedDomains,
       exitDomains: pinnedDomains.map((x) => x.domain),
       airportPresets: Array.isArray(p.airportPresets) ? p.airportPresets : [],
-      airportDomains: Array.isArray(p.airportDomains) ? p.airportDomains : [],
+      airportDomains,
       ports: { ...base.ports, ...p.ports },
     };
   } catch {
@@ -206,7 +214,7 @@ export function buildConfig(p: Profile, opts?: { standalone?: boolean }) {
   const enforceLock = p.overseasMode !== 'airport';
   const grouped = new Map<string, string[]>();
   for (const item of p.pinnedDomains ?? []) {
-    const d = item.domain.trim().replace(/^\*?\./, '');
+    const d = normalizeRuleInput(item.domain);
     if (!d) continue;
     const key = item.exitId || 'active';
     const arr = grouped.get(key) ?? [];

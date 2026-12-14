@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { generateConfig } from '../config';
+import { CN_MEDIA_SAFETY_DOMAINS, generateConfig } from '../config';
+import { parseDomainRule } from '../domainRule';
 import { parseUri } from '../uri';
 import { parseSubscription } from '../subscription';
 import { parseProfile } from '../../lib/profile';
@@ -55,10 +56,24 @@ describe('config generation', () => {
     }
     // Probe rule must come before lockdown.
     const idxProbe = c.route.rules.findIndex((r: any) => r.inbound === 'probe-in');
-    const idxLock = c.route.rules.findIndex((r: any) => r.clash_mode === 'Lockdown' && !r.domain_suffix);
+    const idxLock = c.route.rules.findIndex((r: any) => r.clash_mode === 'Lockdown' && !r.domain_suffix && !r.domain);
     expect(idxProbe).toBeGreaterThan(-1);
     expect(idxProbe).toBeLessThan(idxLock);
     expect(c.dns.strategy).toBe('ipv4_only');
+    // Global rule #1 suppresses HTTPS/SVCB across both CN and overseas domains.
+    expect(c.dns.rules[0]).toEqual({
+      query_type: ['HTTPS', 'SVCB'],
+      action: 'predefined',
+      rcode: 'NOERROR',
+    });
+    // Domestic fast UDP DNS (`dns-cn`) serves CN rules, while DoH (`dns-local`) stays default_domain_resolver.
+    expect(c.dns.servers.find((s: any) => s.tag === 'dns-cn')).toEqual({
+      type: 'udp',
+      tag: 'dns-cn',
+      server: '119.29.29.29',
+    });
+    expect(c.route.default_domain_resolver).toEqual({ server: 'dns-local' });
+    expect(CN_MEDIA_SAFETY_DOMAINS).toContain('wxamedia.com');
     // Default is Real-IP anti-detect DNS mode (no fakeip server).
     expect(c.dns.servers.some((s: any) => s.type === 'fakeip')).toBe(false);
     expect(c.dns.final).toBe('dns-remote');
@@ -152,6 +167,62 @@ describe('config generation', () => {
     expect(cnIdx).toBeLessThan(lockdownAllIdx);
   });
 
+  it('supports exact, suffix, wildcard, and keyword domain rules with specificity-first priority', () => {
+    expect(parseDomainRule('=api.weixin.qq.com')).toMatchObject({ kind: 'exact', value: 'api.weixin.qq.com' });
+    expect(parseDomainRule('full:https://API.weixin.qq.com/cgi-bin')).toMatchObject({
+      kind: 'exact',
+      value: 'api.weixin.qq.com',
+      canonical: '=api.weixin.qq.com',
+    });
+    expect(parseDomainRule('*.qpic.cn')).toMatchObject({ kind: 'suffix', value: 'qpic.cn', canonical: 'qpic.cn' });
+    expect(parseDomainRule('*wxamedia*')).toMatchObject({ kind: 'keyword', value: 'wxamedia', canonical: '*wxamedia*' });
+    expect(parseDomainRule('img-*.qpic.cn')).toMatchObject({ kind: 'regex', canonical: 'img-*.qpic.cn' });
+
+    // Case 1: `api.weixin.qq.com` in pinnedExit + `weixin.qq.com` & `qpic.cn` in directDomains
+    const { config: cfg1 } = generateConfig(
+      base({
+        pinnedExitRules: [{ exitId: 'active', domains: ['api.weixin.qq.com', 'img-*.cdn.example.com'] }],
+        directDomains: ['weixin.qq.com', 'wechat.com', 'wx.qq.com', 'wx.gtimg.com', 'qpic.cn', 'qlogo.cn', 'servicewechat.com', '*internalcorp*'],
+      }),
+    );
+    const c1 = cfg1 as any;
+    const idxApiExit = c1.route.rules.findIndex(
+      (r: any) => r.outbound === 'exit' && r.domain_suffix?.includes('api.weixin.qq.com'),
+    );
+    const idxWxDirect = c1.route.rules.findIndex(
+      (r: any) => r.outbound === 'direct' && r.domain_suffix?.includes('weixin.qq.com'),
+    );
+    const idxRegexExit = c1.route.rules.findIndex(
+      (r: any) => r.outbound === 'exit' && Array.isArray(r.domain_regex),
+    );
+    const idxKwDirect = c1.route.rules.findIndex(
+      (r: any) => r.outbound === 'direct' && r.domain_keyword?.includes('internalcorp'),
+    );
+    expect(idxApiExit).toBeGreaterThan(-1);
+    expect(idxWxDirect).toBeGreaterThan(-1);
+    expect(idxApiExit).toBeLessThan(idxWxDirect);
+    expect(idxWxDirect).toBeLessThan(idxRegexExit);
+    expect(idxRegexExit).toBeLessThan(idxKwDirect);
+
+    // Case 2 (reverse specificity): `weixin.qq.com` in pinnedExit, `mp.weixin.qq.com` in directDomains
+    const { config: cfg2 } = generateConfig(
+      base({
+        pinnedExitRules: [{ exitId: 'active', domains: ['weixin.qq.com'] }],
+        directDomains: ['mp.weixin.qq.com'],
+      }),
+    );
+    const c2 = cfg2 as any;
+    const idxMpDirect = c2.route.rules.findIndex(
+      (r: any) => r.outbound === 'direct' && r.domain_suffix?.includes('mp.weixin.qq.com'),
+    );
+    const idxParentExit = c2.route.rules.findIndex(
+      (r: any) => r.outbound === 'exit' && r.domain_suffix?.includes('weixin.qq.com'),
+    );
+    expect(idxMpDirect).toBeGreaterThan(-1);
+    expect(idxParentExit).toBeGreaterThan(-1);
+    expect(idxMpDirect).toBeLessThan(idxParentExit);
+  });
+
   const sb = singBox();
   const haveRules = existsSync(join(RULE_DIR, 'geosite-cn.srs'));
   it.skipIf(!sb || !haveRules)('passes `sing-box check` for several exit protocols', () => {
@@ -191,9 +262,10 @@ describe('config generation', () => {
             selectedExitId: 'e1',
             overseasMode,
             pinnedExitRules: [
-              { exitId: 'e0', domains: ['api.weixin.qq.com'] },
-              { exitId: 'active', domains: ['mp.weixin.qq.com'] },
+              { exitId: 'e0', domains: ['=api.weixin.qq.com', 'img-*.custom.example.com'] },
+              { exitId: 'active', domains: ['*myai*'] },
             ],
+            directDomains: ['weixin.qq.com', '*.qpic.cn', '*wxamedia*'],
             airportDomains: overseasMode === 'ai_split' ? ['youtube.com', 'googlevideo.com'] : undefined,
             dnsMode,
             startInLockdown: true,

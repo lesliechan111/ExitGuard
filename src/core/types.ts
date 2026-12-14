@@ -102,6 +102,7 @@ export const TAGS = {
   relay: 'relay',
   relayAuto: 'relay-auto',
   dnsLocal: 'dns-local',
+  dnsCn: 'dns-cn',
   dnsRemote: 'dns-remote',
   dnsRelay: 'dns-relay',
   dnsFake: 'dns-fakeip',

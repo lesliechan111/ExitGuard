@@ -1,5 +1,10 @@
 import { clean } from './builders';
 import {
+  buildOrderedDomainMatchers,
+  parseDomainRule,
+  type TaggedDomainEntry,
+} from './domainRule';
+import {
   exitOutboundTag,
   LOCKDOWN_MODE,
   RESERVED_TAGS,
@@ -43,6 +48,29 @@ export const AI_SAFETY_DOMAINS = [
   'aistudio.google.com',
   'notebooklm.google.com',
   'generativelanguage.googleapis.com',
+];
+
+/**
+ * Domestic WeChat / Tencent media & CDN safety net to cover domains missing from `geosite-cn.srs`
+ * (such as `wxamedia.com`) and guarantee low-latency domestic resolution + direct routing unless
+ * overridden by a higher-priority custom rule (e.g. `api.weixin.qq.com` in `pinnedExitRules`).
+ */
+export const CN_MEDIA_SAFETY_DOMAINS = [
+  'wxamedia.com',
+  'weixin.qq.com',
+  'wechat.com',
+  'wx.qq.com',
+  'gtimg.com',
+  'gtimg.cn',
+  'qpic.cn',
+  'qlogo.cn',
+  'servicewechat.com',
+  'weixinbridge.com',
+  'myqcloud.com',
+  'qcloudimg.com',
+  'tencent-cloud.net',
+  'dnsv1.com',
+  'tdnsv6.com',
 ];
 
 export interface GenerateResult {
@@ -196,9 +224,11 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
     path: `${o.ruleDir.replace(/\/$/, '')}/${tag}.srs`,
   });
 
-  const directDomains = suffixes(o.directDomains);
+  const mainRemoteDetour = mode === 'airport' ? TAGS.relay : TAGS.exit;
 
-  // Build resolved pinned-exit domain groups (supporting both `pinnedExitRules` and legacy `exitDomains`).
+  // Build unified custom domain rule table across pinned-exit, forced-direct, and airport-bypass,
+  // supporting exact (`=foo.com`), suffix (`foo.com` / `*.foo.com`), wildcard (`img-*.foo.com`),
+  // and keyword (`*foo*`) matching with specificity-first ordering.
   const usableById = new Map(usableExits.map((e) => [e.id, e]));
   const activeSpec = usableExits.find((e) => e.id === o.selectedExitId) ?? usableExits[0];
   const rawPinned = [...(o.pinnedExitRules ?? [])];
@@ -206,76 +236,115 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
     rawPinned.push({ exitId: 'active', domains: o.exitDomains });
   }
 
-  interface ResolvedPinnedGroup {
-    domains: string[];
-    outboundTag: string;
-    dnsTag: string;
-    isEndpoint: boolean;
-    lockProtected: boolean;
-  }
-  const allPinnedDomainsSet = new Set<string>();
-  const pinnedGroups: ResolvedPinnedGroup[] = [];
-  const extraExitDnsServers: { tag: string; detour: string }[] = [];
-  const ensureExitDns = (outboundTag: string, mainRemoteDetour: string): string => {
-    if (outboundTag === mainRemoteDetour) return TAGS.dnsRemote;
-    const tag = `dns-via-${outboundTag}`;
-    if (!extraExitDnsServers.some((s) => s.tag === tag)) {
-      extraExitDnsServers.push({ tag, detour: outboundTag });
-    }
-    return tag;
-  };
+  type CustomAction =
+    | {
+        type: 'pinned';
+        outboundTag: string;
+        dnsTag: string;
+        isEndpoint: boolean;
+        lockProtected: boolean;
+      }
+    | { type: 'direct' }
+    | { type: 'airport' };
 
-  const mainRemoteDetour = mode === 'airport' ? TAGS.relay : TAGS.exit;
+  const dnsTagForOutbound = (outboundTag: string): string =>
+    outboundTag === mainRemoteDetour ? TAGS.dnsRemote : `dns-via-${outboundTag}`;
+
+  const taggedEntries: TaggedDomainEntry<CustomAction>[] = [];
 
   for (const rule of rawPinned) {
-    const doms = (suffixes(rule.domains) ?? []).filter((d) => !allPinnedDomainsSet.has(d));
-    if (doms.length === 0) continue;
-    doms.forEach((d) => allPinnedDomainsSet.add(d));
-
+    let payload: CustomAction;
     if (rule.exitId !== 'active' && usableById.has(rule.exitId)) {
       const spec = usableById.get(rule.exitId)!;
       const outboundTag = useMultiSelector ? exitOutboundTag(spec.id) : TAGS.exit;
-      pinnedGroups.push({
-        domains: doms,
+      payload = {
+        type: 'pinned',
         outboundTag,
-        dnsTag: ensureExitDns(outboundTag, mainRemoteDetour),
+        dnsTag: dnsTagForOutbound(outboundTag),
         isEndpoint: spec.node.kind === 'endpoint',
         lockProtected: mode !== 'airport' && activeSpec?.id === spec.id,
-      });
+      };
     } else if (usableExits.length > 0) {
-      pinnedGroups.push({
-        domains: doms,
+      payload = {
+        type: 'pinned',
         outboundTag: TAGS.exit,
-        dnsTag: ensureExitDns(TAGS.exit, mainRemoteDetour),
+        dnsTag: dnsTagForOutbound(TAGS.exit),
         isEndpoint: anyExitIsEndpoint,
         lockProtected: mode !== 'airport',
-      });
+      };
     } else {
-      // Pure airport mode with 0 dedicated exits configured: route via airport relay.
-      pinnedGroups.push({
-        domains: doms,
+      payload = {
+        type: 'pinned',
         outboundTag: TAGS.relay,
         dnsTag: TAGS.dnsRemote,
         isEndpoint: false,
         lockProtected: false,
+      };
+    }
+    const actionKey = `pinned:${payload.outboundTag}:${payload.dnsTag}:${payload.isEndpoint ? 1 : 0}:${payload.lockProtected ? 1 : 0}`;
+    for (const raw of rule.domains ?? []) {
+      const parsed = parseDomainRule(raw);
+      if (parsed) {
+        taggedEntries.push({ rule: parsed, bucketPriority: 0, actionKey, payload });
+      }
+    }
+  }
+
+  for (const raw of o.directDomains ?? []) {
+    const parsed = parseDomainRule(raw);
+    if (parsed) {
+      taggedEntries.push({
+        rule: parsed,
+        bucketPriority: 1,
+        actionKey: 'direct',
+        payload: { type: 'direct' },
       });
     }
   }
 
-  const airportDomains =
-    mode === 'ai_split'
-      ? suffixes((o.airportDomains ?? []).filter((d) => !allPinnedDomainsSet.has(d.trim().replace(/^\*?\./, ''))))
-      : undefined;
-  const airportSet = new Set(airportDomains ?? []);
+  const airportBypassSet = new Set<string>();
+  if (mode === 'ai_split') {
+    for (const raw of o.airportDomains ?? []) {
+      const parsed = parseDomainRule(raw);
+      if (parsed) {
+        if (parsed.kind === 'suffix' || parsed.kind === 'exact') {
+          airportBypassSet.add(parsed.value);
+        }
+        taggedEntries.push({
+          rule: parsed,
+          bucketPriority: 2,
+          actionKey: 'airport',
+          payload: { type: 'airport' },
+        });
+      }
+    }
+  }
+
+  const orderedCustomMatchers = buildOrderedDomainMatchers(taggedEntries);
+  const hasAirportCustomRules = orderedCustomMatchers.some((m) => m.payload.type === 'airport');
+  const extraExitDnsServers: { tag: string; detour: string }[] = [];
+  for (const item of orderedCustomMatchers) {
+    if (item.payload.type === 'pinned' && item.payload.dnsTag !== TAGS.dnsRemote) {
+      const { dnsTag, outboundTag } = item.payload;
+      if (!extraExitDnsServers.some((s) => s.tag === dnsTag)) {
+        extraExitDnsServers.push({ tag: dnsTag, detour: outboundTag });
+      }
+    }
+  }
+
   const remoteDns = REMOTE_DNS[o.remoteDns ?? 'cloudflare'];
   const useFakeIp = o.dnsMode === 'fakeip';
 
   // ---- DNS servers & rules
+  // `dns-local` (encrypted DoH) stays on `default_domain_resolver` to protect proxy server hostnames
+  // against ISP UDP-53 hijacking, while `dns-cn` (Tencent DNSPod UDP) resolves domestic CN CDN domains
+  // with minimal latency and optimal WeChat/Tencent province-level edge scheduling.
   const dnsServers: Record<string, unknown>[] = [
     { type: 'https', tag: TAGS.dnsLocal, server: '223.5.5.5' },
+    { type: 'udp', tag: TAGS.dnsCn, server: '119.29.29.29' },
     { type: 'https', tag: TAGS.dnsRemote, server: remoteDns, detour: mainRemoteDetour },
   ];
-  if (mode === 'ai_split' && airportDomains) {
+  if (mode === 'ai_split' && hasAirportCustomRules) {
     dnsServers.push({ type: 'https', tag: TAGS.dnsRelay, server: remoteDns, detour: TAGS.relay });
   }
   for (const extra of extraExitDnsServers) {
@@ -286,37 +355,40 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
   }
   const dnsFinal: string = TAGS.dnsRemote;
 
-  const safetyAi = suffixes(AI_SAFETY_DOMAINS.filter((d) => !airportSet.has(d)));
+  const safetyAi = suffixes(AI_SAFETY_DOMAINS.filter((d) => !airportBypassSet.has(d)));
   const forcedExitMatchers: Record<string, unknown>[] = [
     { rule_set: FORCED_EXIT_RULE_SETS },
     ...(safetyAi ? [{ domain_suffix: safetyAi }] : []),
   ];
 
-  const dnsRules: Record<string, unknown>[] = [];
+  // Global rule #1 suppresses HTTPS/SVCB (Type 65) across both domestic and overseas domains,
+  // eliminating paired-query stalls and IPv6/QUIC hint fallback delays on macOS & WeChat WebView.
+  const dnsRules: Record<string, unknown>[] = [
+    { query_type: ['HTTPS', 'SVCB'], action: 'predefined', rcode: 'NOERROR' },
+  ];
   const pushDnsOverseas = (m: Record<string, unknown>, serverTag: string) => {
-    dnsRules.push({ ...m, query_type: ['HTTPS', 'SVCB'], action: 'predefined', rcode: 'NOERROR' });
     if (useFakeIp) {
       dnsRules.push({ ...m, query_type: ['A', 'AAAA'], server: TAGS.dnsFake });
     }
     dnsRules.push({ ...m, server: serverTag });
   };
 
-  for (const g of pinnedGroups) {
-    pushDnsOverseas({ domain_suffix: g.domains }, g.dnsTag);
-  }
-  if (directDomains) {
-    dnsRules.push({ domain_suffix: directDomains, server: TAGS.dnsLocal });
-  }
-  if (mode === 'ai_split' && airportDomains) {
-    pushDnsOverseas({ domain_suffix: airportDomains }, TAGS.dnsRelay);
+  for (const item of orderedCustomMatchers) {
+    if (item.payload.type === 'pinned') {
+      pushDnsOverseas(item.matcher, item.payload.dnsTag);
+    } else if (item.payload.type === 'direct') {
+      dnsRules.push({ ...item.matcher, server: TAGS.dnsCn });
+    } else {
+      pushDnsOverseas(item.matcher, TAGS.dnsRelay);
+    }
   }
   for (const m of forcedExitMatchers) {
     pushDnsOverseas(m, TAGS.dnsRemote);
   }
 
   dnsRules.push(
-    { rule_set: 'geosite-cn', server: TAGS.dnsLocal },
-    { query_type: ['HTTPS', 'SVCB'], action: 'predefined', rcode: 'NOERROR' },
+    { domain_suffix: CN_MEDIA_SAFETY_DOMAINS, server: TAGS.dnsCn },
+    { rule_set: 'geosite-cn', server: TAGS.dnsCn },
   );
   if (useFakeIp) {
     dnsRules.push({ query_type: ['A', 'AAAA'], server: TAGS.dnsFake });
@@ -328,7 +400,7 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
   const finalTarget = mode === 'airport' ? TAGS.relay : TAGS.exit;
 
   const routeRules: Record<string, unknown>[] = [
-    { action: 'sniff' },
+    { action: 'sniff', timeout: '100ms' },
     { protocol: 'dns', action: 'hijack-dns' },
     // Probe inbound bypasses Lockdown and always hits the monitored egress target.
     { inbound: TAGS.probe, outbound: probeTarget },
@@ -352,40 +424,45 @@ export function generateConfig(o: GenerateOptions): GenerateResult {
     routeRules.push({ ...m, outbound: TAGS.exit });
   };
 
-  const pushPinnedGroup = (g: ResolvedPinnedGroup) => {
-    const m = { domain_suffix: g.domains };
-    if (g.lockProtected) {
+  const pushCustomRoute = (m: Record<string, string[]>, action: CustomAction) => {
+    if (action.type === 'direct') {
+      routeRules.push({ ...m, outbound: TAGS.direct });
+      return;
+    }
+    if (action.type === 'airport') {
+      routeRules.push({ ...m, outbound: TAGS.relay });
+      return;
+    }
+    if (action.lockProtected) {
       routeRules.push({ ...m, clash_mode: LOCKDOWN_MODE, action: 'reject' });
     }
-    if (g.outboundTag !== TAGS.relay) {
+    if (action.outboundTag !== TAGS.relay) {
       routeRules.push({ ...m, network: 'udp', port: 443, action: 'reject' });
     }
-    if (g.isEndpoint) {
-      routeRules.push({ ...m, action: 'resolve', server: g.dnsTag, strategy: 'ipv4_only' });
+    if (action.isEndpoint) {
+      routeRules.push({ ...m, action: 'resolve', server: action.dnsTag, strategy: 'ipv4_only' });
     }
-    routeRules.push({ ...m, outbound: g.outboundTag });
+    routeRules.push({ ...m, outbound: action.outboundTag });
   };
 
+  for (const item of orderedCustomMatchers) {
+    pushCustomRoute(item.matcher, item.payload);
+  }
+
   if (mode === 'airport') {
-    for (const g of pinnedGroups) pushPinnedGroup(g);
-    if (directDomains) routeRules.push({ domain_suffix: directDomains, outbound: TAGS.direct });
     for (const m of forcedExitMatchers) {
       routeRules.push({ ...m, outbound: TAGS.relay });
     }
     routeRules.push(
+      { domain_suffix: CN_MEDIA_SAFETY_DOMAINS, outbound: TAGS.direct },
       { rule_set: ['geosite-cn', 'geoip-cn'], outbound: TAGS.direct },
       { clash_mode: 'Rule', outbound: TAGS.relay },
     );
   } else {
     // Both `exit` and `ai_split` default all overseas traffic to `TAGS.exit` with strict Lockdown!
-    // Pinned domains come first (highest priority, overriding geosite-cn/geoip-cn and airportDomains).
-    for (const g of pinnedGroups) pushPinnedGroup(g);
-    if (directDomains) routeRules.push({ domain_suffix: directDomains, outbound: TAGS.direct });
-    if (mode === 'ai_split' && airportDomains) {
-      routeRules.push({ domain_suffix: airportDomains, outbound: TAGS.relay });
-    }
     for (const m of forcedExitMatchers) pushProtectedExit(m);
     routeRules.push(
+      { domain_suffix: CN_MEDIA_SAFETY_DOMAINS, outbound: TAGS.direct },
       { rule_set: ['geosite-cn', 'geoip-cn'], outbound: TAGS.direct },
       { clash_mode: LOCKDOWN_MODE, action: 'reject' },
       { network: 'udp', port: 443, action: 'reject' },

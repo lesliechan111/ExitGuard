@@ -19,7 +19,7 @@
 
 前往 [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest) 下载最新版安装包：
 
-- **DMG 安装镜像**：[`ExitGuard_0.2.2_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.2/ExitGuard_0.2.2_aarch64.dmg)（macOS 12+ · Apple Silicon M1/M2/M3/M4）
+- **DMG 安装镜像**：[`ExitGuard_0.2.3_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.2.3/ExitGuard_0.2.3_aarch64.dmg)（macOS 12+ · Apple Silicon M1/M2/M3/M4）
 
 1. 双击打开 `.dmg`，将 **ExitGuard.app** 拖入 `/Applications`（应用程序）。
 2. 因安装包暂未附加 Apple Developer ID 公证，从浏览器下载后首次启动若提示「无法验证开发者 / 已损坏」，在终端执行一次：
@@ -50,7 +50,8 @@
 
 ```text
 本机全部流量 (utun225 + 系统 DNS 接管)
- ├── 局域网 / 国内域名 (geosite-cn) / 国内 IP (geoip-cn) ──▶ 直连 (223.5.5.5 DoH)
+ ├── 指定域名锁定（支持 =精确域名 / 子域名后缀 / *模糊通配*，含国内接口白名单）──▶ 跟随当前出口或固定走指定出口 IP
+ ├── 局域网 / 国内域名 (geosite-cn + 媒体 CDN) / 国内 IP (geoip-cn) ──▶ 直连 (DNSPod 低延迟国内解析)
  └── 海外流量（概览页一键切换）：
       ├── 1. 全部走独享出口：所有海外 ──▶ 中转组 ──▶ 当前选中的独享出口 IP（严格锁 IP）
       ├── 2. 按需分流走中转：仅已勾选高带宽服务（如 YouTube / 流媒体 / GitHub / HuggingFace / 自定义域名）──▶ 中转直出

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../lib/store';
 import { activeExit, allRelayNodes, checkReady, formatBytes, type PinnedDomain } from '../lib/profile';
+import { describeDomainRule, normalizeRuleInput, type DomainMatchKind } from '../core/domainRule';
 import { AIRPORT_PRESETS, resolveAirportDomains } from '../core/presets';
 import { api, errMsg } from '../lib/api';
 import type { OverseasMode } from '../core/types';
@@ -103,6 +104,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   const [splitDirty, setSplitDirty] = useState(false);
   const [showPinnedAdder, setShowPinnedAdder] = useState(false);
   const [newPinnedDomain, setNewPinnedDomain] = useState('');
+  const [newPinnedMatch, setNewPinnedMatch] = useState<'suffix' | 'exact' | 'keyword'>('suffix');
   const [newPinnedTarget, setNewPinnedTarget] = useState<string>('active');
 
   useEffect(() => {
@@ -213,10 +215,14 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   };
 
   const applySplitChanges = async () => {
-    const customList = customAirportText
-      .split(/[\n,]/)
-      .map((s) => s.trim().replace(/^\*?\./, ''))
-      .filter(Boolean);
+    const customList = Array.from(
+      new Set(
+        customAirportText
+          .split(/[\n,]/)
+          .map((s) => normalizeRuleInput(s))
+          .filter(Boolean),
+      ),
+    );
     const nextProfile = { ...profile, airportDomains: customList };
     update(() => nextProfile);
     setSplitDirty(false);
@@ -247,22 +253,45 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   const addPinnedDomains = async () => {
     const items = newPinnedDomain
       .split(/[\s,;\n]+/)
-      .map((d) =>
-        d
-          .trim()
-          .replace(/^https?:\/\//i, '')
-          .split('/')[0]
-          .replace(/^\*?\./, '')
-          .toLowerCase(),
-      )
+      .map((raw) => {
+        const t = raw.trim();
+        if (!t) return '';
+        if (/^(?:=|full:|domain:|keyword:|suffix:)/i.test(t) || t.includes('*')) {
+          return normalizeRuleInput(t);
+        }
+        if (newPinnedMatch === 'exact') return normalizeRuleInput(`=${t}`);
+        if (newPinnedMatch === 'keyword') return normalizeRuleInput(`*${t}*`);
+        return normalizeRuleInput(t);
+      })
       .filter(Boolean);
     if (items.length === 0) return toast('请输入域名，例如 api.weixin.qq.com');
     const map = new Map(pinnedList.map((x) => [x.domain.toLowerCase(), x]));
     for (const domain of items) {
-      map.set(domain, { domain, exitId: newPinnedTarget });
+      map.set(domain.toLowerCase(), { domain, exitId: newPinnedTarget });
     }
     setNewPinnedDomain('');
-    await applyPinnedList(Array.from(map.values()), `已添加 ${items.length} 个强制走出口域名`);
+    await applyPinnedList(Array.from(map.values()), `已添加 ${items.length} 条强制走出口规则`);
+  };
+
+  const changePinnedMatch = async (oldDomain: string, nextKind: DomainMatchKind) => {
+    const baseHost = oldDomain.replace(/^=/, '').replace(/^\*+|\*+$/g, '');
+    if (!baseHost) return;
+    const updated =
+      nextKind === 'exact'
+        ? normalizeRuleInput(`=${baseHost}`)
+        : nextKind === 'keyword'
+          ? normalizeRuleInput(`*${baseHost}*`)
+          : normalizeRuleInput(baseHost);
+    if (!updated || updated === oldDomain) return;
+    const seen = new Set<string>();
+    const next: PinnedDomain[] = [];
+    for (const item of pinnedList) {
+      const dom = item.domain === oldDomain ? updated : item.domain;
+      if (seen.has(dom)) continue;
+      seen.add(dom);
+      next.push({ ...item, domain: dom });
+    }
+    await applyPinnedList(next, `已切换为${describeDomainRule(updated).label}`);
   };
 
   const changePinnedTarget = async (domain: string, exitId: string) => {
@@ -373,12 +402,12 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
           </div>
           {showCustomAirport && (
             <div>
-              <small className="muted">自定义走机场直出的域名后缀（每行一个，如 mega.nz、speedtest.net）：</small>
+              <small className="muted">自定义走机场直出规则（每行一个：<code>mega.nz</code> 含子域名、<code>=foo.com</code> 精确、<code>*speedtest*</code> 模糊）：</small>
               <textarea
                 className="input mono"
                 style={{ marginTop: 6 }}
                 rows={3}
-                placeholder={'youtube.com\nspeedtest.net'}
+                placeholder={'youtube.com\n*speedtest*'}
                 value={customAirportText}
                 onChange={(e) => {
                   setCustomAirportText(e.target.value);
@@ -489,9 +518,23 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
             {pinnedList.map((item) => {
               const missingTarget =
                 item.exitId !== 'active' && !profile.exits.some((e) => e.id === item.exitId);
+              const desc = describeDomainRule(item.domain);
               return (
                 <div className="pinned-row" key={item.domain}>
-                  <code className="pinned-domain">{item.domain}</code>
+                  <code className="pinned-domain">{desc.display}</code>
+                  <select
+                    className="input tiny-select"
+                    style={{ width: 132, flex: 'none' }}
+                    disabled={busy}
+                    value={desc.kind}
+                    title="域名匹配范围"
+                    onChange={(e) => changePinnedMatch(item.domain, e.target.value as DomainMatchKind)}
+                  >
+                    <option value="suffix">含子域名</option>
+                    <option value="exact">仅精确域名</option>
+                    <option value="keyword">关键词模糊</option>
+                    {desc.kind === 'regex' && <option value="regex" disabled>通配符模糊</option>}
+                  </select>
                   <span className="muted small">→</span>
                   <select
                     className="input tiny-select"
@@ -522,9 +565,25 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
 
         {(showPinnedAdder || pinnedList.length === 0) && (
           <div className="row gap">
+            <select
+              className="input"
+              style={{ width: 138, flexShrink: 0 }}
+              value={newPinnedMatch}
+              onChange={(e) => setNewPinnedMatch(e.target.value as 'suffix' | 'exact' | 'keyword')}
+            >
+              <option value="suffix">含子域名</option>
+              <option value="exact">仅精确域名</option>
+              <option value="keyword">关键词模糊</option>
+            </select>
             <input
               className="input mono"
-              placeholder="输入国内或特定域名，例如 api.weixin.qq.com（回车或点右侧添加立即生效）"
+              placeholder={
+                newPinnedMatch === 'exact'
+                  ? '输入精确域名，如 api.weixin.qq.com（不影响 mp.weixin.qq.com）'
+                  : newPinnedMatch === 'keyword'
+                    ? '输入模糊关键词或通配符，如 openai 或 img-*.example.com'
+                    : '输入域名（含所有子域名），也可直接写 =精确域名 或 *模糊词*'
+              }
               value={newPinnedDomain}
               onChange={(e) => setNewPinnedDomain(e.target.value)}
               onKeyDown={(e) => {
@@ -533,7 +592,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
             />
             <select
               className="input"
-              style={{ width: 260, flexShrink: 0 }}
+              style={{ width: 240, flexShrink: 0 }}
               value={newPinnedTarget}
               onChange={(e) => setNewPinnedTarget(e.target.value)}
             >

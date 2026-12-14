@@ -78,7 +78,19 @@ function spawnClient(mode: OverseasMode, basePort: number, withExits = true, air
       : [],
     selectedExitId: 'e1',
     overseasMode: mode,
-    pinnedExitRules: withExits ? [{ exitId: 'e1', domains: ['api.weixin.qq.com'] }] : undefined,
+    pinnedExitRules: withExits
+      ? [{ exitId: 'e1', domains: ['=api.weixin.qq.com', 'img-*.custom-cdn.example'] }]
+      : undefined,
+    directDomains: [
+      'weixin.qq.com',
+      'wechat.com',
+      'wx.qq.com',
+      'wx.gtimg.com',
+      'qpic.cn',
+      'qlogo.cn',
+      'servicewechat.com',
+      '*myinternal*',
+    ],
     airportDomains,
     dnsMode: 'fakeip',
     ports: { mixed: basePort, probe: basePort + 1, clash: basePort + 2 },
@@ -156,12 +168,25 @@ async function main() {
   const r2 = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://claude.ai/ip']);
   const probe2 = await curl(['-x', 'socks5h://127.0.0.1:27891', 'http://api.ipify.org/']);
   const wxPinned = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://api.weixin.qq.com/ip']);
+  const wxSubDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://sub.api.weixin.qq.com/ip']);
+  const mpDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://mp.weixin.qq.com/ip']);
+  const qpicDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://mmbiz.qpic.cn/ip']);
+  const wxMediaDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://1500020991.vodplayer.wxamedia.com/ip']);
+  const wildcardPinned = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://img-01.custom-cdn.example/ip']);
+  const kwDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://portal.myinternal.corp/ip']);
   const qqDirect = await curl(['-x', 'socks5h://127.0.0.1:27890', 'http://www.qq.com/ip']);
   check('multi-exit hot switch: traffic & probe move to Exit 2', r2.out === 'EXIT_2_EGRESS' && probe2.out === 'EXIT_2_EGRESS', r2.out);
   check(
-    'pinned CN domain: api.weixin.qq.com stays pinned to Exit 1 even after main exit switches to Exit 2, while www.qq.com goes CN direct',
-    wxPinned.out === 'EXIT_1_EGRESS' && qqDirect.out === 'CN_DIRECT',
-    `wx=${wxPinned.out} qq=${qqDirect.out}`,
+    'exact & fuzzy matching: =api.weixin.qq.com & wildcard stay pinned to Exit 1 while mp.weixin.qq.com, sub.api.weixin.qq.com, mmbiz.qpic.cn, wxamedia.com & *myinternal* go CN direct',
+    wxPinned.out === 'EXIT_1_EGRESS' &&
+      wildcardPinned.out === 'EXIT_1_EGRESS' &&
+      wxSubDirect.out === 'CN_DIRECT' &&
+      mpDirect.out === 'CN_DIRECT' &&
+      qpicDirect.out === 'CN_DIRECT' &&
+      wxMediaDirect.out === 'CN_DIRECT' &&
+      kwDirect.out === 'CN_DIRECT' &&
+      qqDirect.out === 'CN_DIRECT',
+    `wx=${wxPinned.out} wild=${wildcardPinned.out} sub=${wxSubDirect.out} mp=${mpDirect.out} qpic=${qpicDirect.out} media=${wxMediaDirect.out} kw=${kwDirect.out} qq=${qqDirect.out}`,
   );
 
   // Kill Exit 2 while Relay AND Exit 1 stay UP -> must NEVER fall back to Relay or auto-jump to Exit 1!
