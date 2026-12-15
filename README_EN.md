@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-![Version](https://img.shields.io/badge/version-v0.4.0-10b981)
+![Version](https://img.shields.io/badge/version-v0.4.1-10b981)
 ![Platform](https://img.shields.io/badge/platform-macOS%2012%2B%20(Apple%20Silicon)-111827)
 ![Core](https://img.shields.io/badge/core-sing--box%201.14-059669)
 ![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20React%2019%20%2B%20Rust-3b82f6)
@@ -18,9 +18,10 @@
 
 ## Download (macOS Apple Silicon)
 
-Download the latest release (`v0.4.0`, macOS 12+ · Apple Silicon M1/M2/M3/M4) from [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest):
+Download the latest release (`v0.4.1`, macOS 12+ · Apple Silicon M1/M2/M3/M4) from [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest):
 
-- **DMG Installer**: [`ExitGuard_0.4.0_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.4.0/ExitGuard_0.4.0_aarch64.dmg)
+- **DMG Installer**: [`ExitGuard_0.4.1_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.4.1/ExitGuard_0.4.1_aarch64.dmg)
+- **App Archive**: [`ExitGuard_0.4.1_macos_aarch64_app.zip`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.4.1/ExitGuard_0.4.1_macos_aarch64_app.zip)
 
 Because the binary is not notarized with an Apple Developer ID yet, clear the macOS quarantine attribute once after dragging `ExitGuard.app` into `/Applications`:
 
@@ -28,8 +29,7 @@ Because the binary is not notarized with an Apple Developer ID yet, clear the ma
 sudo xattr -cr /Applications/ExitGuard.app
 ```
 
-- Upgrading from `v0.3.0` only requires replacing `ExitGuard.app` — no LaunchDaemon helper reinstall is needed.
-- Upgrading from `v0.2.x` should click **Settings → System Service → Reinstall** once to enable `v0.3.0` sleep/wake self-healing, hop-by-hop fault diagnosis, and 10 MiB log rotation.
+- After upgrading to `v0.4.1`, click **Settings → System Service → Reinstall** once to upgrade the LaunchDaemon helper to `v0.3.1` (session-scoped Kill Switch that never locks out macOS Setup Assistant / OS upgrades / captive Wi-Fi, plus retryable boot DNS self-healing).
 
 ## What's New in v0.4.0 (macOS Desktop UI 2.0 + Reliability)
 

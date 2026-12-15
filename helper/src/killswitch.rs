@@ -1,10 +1,15 @@
 //! Firewall-level kill switch using a pf anchor under `com.apple/*`, which the stock
-//! /etc/pf.conf already evaluates. When enabled, only these may leave the machine:
-//!   - loopback and the tunnel interface
-//!   - sockets owned by root (sing-box itself, DHCP, system daemons)
+//! /etc/pf.conf already evaluates. Armed during active VPN sessions (and kept armed if the
+//! sing-box core crashes mid-session), while automatically disarmed on explicit disconnect,
+//! graceful shutdown, or cold boot so macOS Setup Assistant / OS updates / captive Wi-Fi
+//! logins are never locked out.
+//!
+//! When armed, only these may leave the machine:
+//!   - loopback and the tunnel interface (`utun225`)
+//!   - DHCPv4 / DHCPv6 lease acquisition & renewal
+//!   - sockets owned by `root` (sing-box itself, system daemons) or `_mbsetupuser` (macOS Setup Assistant)
 //!   - LAN / link-local / multicast
-//! Everything else (i.e. user apps talking to the internet directly) is dropped, so if the
-//! core crashes or is stopped, nothing leaks through the physical interface.
+//! Everything else (user apps talking to the internet outside the tunnel) is dropped.
 
 use crate::paths::{data, PF_ANCHOR, TUN_INTERFACE};
 use std::process::Command;
@@ -13,8 +18,10 @@ pub fn rules() -> String {
     format!(
         "pass quick on lo0 all no state\n\
          pass quick on {TUN_INTERFACE} all no state\n\
-         pass out quick proto tcp all user root flags any keep state\n\
-         pass out quick proto udp all user root keep state\n\
+         pass out quick inet proto udp from any port 68 to any port 67 no state\n\
+         pass out quick inet6 proto udp from any port 546 to any port 547 no state\n\
+         pass out quick proto tcp all user {{ root, _mbsetupuser }} flags any keep state\n\
+         pass out quick proto udp all user {{ root, _mbsetupuser }} keep state\n\
          pass out quick proto {{ icmp, ipv6-icmp }} all keep state\n\
          pass out quick inet from any to {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255/32 }} no state\n\
          pass out quick inet6 from any to {{ fe80::/10, ff00::/8 }} no state\n\
@@ -101,5 +108,7 @@ mod tests {
         let expanded = String::from_utf8_lossy(&out.stdout);
         assert!(expanded.contains("pass quick on utun225 all no state"));
         assert!(expanded.contains("user = 0 flags any keep state"));
+        assert!(expanded.contains("user = 248 flags any keep state"));
+        assert!(expanded.contains("port = 68 to any port = 67"));
     }
 }

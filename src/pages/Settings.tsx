@@ -566,7 +566,7 @@ export default function Settings() {
           )}
           <div className="pt-2 border-t border-border text-muted-foreground flex flex-wrap items-center justify-between gap-2">
             <span>
-              出口守护 ExitGuard v{info?.app_version ?? '0.4.0'} · 内核 sing-box 1.14 · 本应用仅作客户端工具，不提供任何代理节点。
+              出口守护 ExitGuard v{info?.app_version ?? '0.4.1'} · 内核 sing-box 1.14 · 本应用仅作客户端工具，不提供任何代理节点。
             </span>
             <span>GPL-3.0-or-later</span>
           </div>

@@ -85,12 +85,15 @@ async fn wait_ready(clash_port: u16, secret: &str) -> bool {
     false
 }
 
-async fn stop_core_inner(shared: &Shared, restore_dns: bool) {
+async fn stop_core_inner(shared: &Shared, restore_dns: bool, disarm_kill_switch: bool) {
     let child = {
         let mut s = shared.lock().await;
         s.generation += 1;
         s.session = None;
         s.exit = ExitStatus::default();
+        if disarm_kill_switch {
+            s.last_error = None;
+        }
         s.child.take()
     };
     if let Some(mut c) = child {
@@ -98,15 +101,25 @@ async fn stop_core_inner(shared: &Shared, restore_dns: bool) {
     }
     if restore_dns {
         let mut s = shared.lock().await;
-        if let Some(backup) = s.persisted.dns_backup.take() {
-            dns::restore_dns(&backup);
+        let ok = if let Some(ref backup) = s.persisted.dns_backup {
+            dns::restore_dns(backup)
+        } else {
+            dns::cleanup_orphan_tun_dns()
+        };
+        if ok && s.persisted.dns_backup.take().is_some() {
             s.persisted.save();
         }
+    }
+    if disarm_kill_switch {
+        let mut s = shared.lock().await;
+        let tok = s.persisted.pf_token.take();
+        killswitch::disable(tok.as_deref());
+        s.persisted.save();
     }
 }
 
 async fn stop_core(shared: &Shared) {
-    stop_core_inner(shared, true).await;
+    stop_core_inner(shared, true, true).await;
 }
 
 async fn start_core(shared: &Shared, req: Request) -> anyhow::Result<Value> {
@@ -114,8 +127,8 @@ async fn start_core(shared: &Shared, req: Request) -> anyhow::Result<Value> {
         unreachable!()
     };
     let cfg = core::sanitize(config)?;
-    // Keep system DNS override in place across live mode reloads so switching modes doesn't flicker DNS.
-    stop_core_inner(shared, false).await;
+    // Keep system DNS override and pf Kill Switch in place across live mode reloads so switching modes never leaks.
+    stop_core_inner(shared, false, false).await;
 
     let path = data("config.json");
     if let Err(e) = (async {
@@ -127,6 +140,24 @@ async fn start_core(shared: &Shared, req: Request) -> anyhow::Result<Value> {
     {
         stop_core(shared).await;
         return Err(e);
+    }
+
+    // Arm the session-scoped pf Kill Switch (if enabled by user preference) right as the tunnel starts.
+    {
+        let mut s = shared.lock().await;
+        if s.persisted.kill_switch && !killswitch::is_loaded() {
+            match killswitch::enable() {
+                Ok(token) => {
+                    s.persisted.pf_token = Some(token);
+                    s.persisted.save();
+                }
+                Err(e) => {
+                    drop(s);
+                    stop_core(shared).await;
+                    anyhow::bail!("加载 pf 断网保护失败: {e}");
+                }
+            }
+        }
     }
 
     let child = match core::spawn(&path).await {
@@ -236,7 +267,7 @@ async fn watch_core(shared: Shared, generation: u64, config_path: String) {
             }
         } else {
             s.exit.state = ExitState::Unreachable;
-            s.exit.message = Some("内核多次崩溃，已停止。断网保护与 DNS 劫持保持生效。".into());
+            s.exit.message = Some("内核多次崩溃，已停止。连接期断网保护保持生效，点击「断开」或「恢复直连」即可解除阻断。".into());
             return;
         }
     }
@@ -258,14 +289,14 @@ async fn handle(shared: &Shared, line: &str) -> Value {
             }
             Request::SetKillSwitch { enabled } => {
                 let mut s = shared.lock().await;
-                if enabled {
+                let session_active = s.child.is_some() || s.session.is_some();
+                s.persisted.kill_switch = enabled;
+                if enabled && session_active {
                     let token = killswitch::enable()?;
-                    s.persisted.kill_switch = true;
                     s.persisted.pf_token = Some(token);
                 } else {
-                    killswitch::disable(s.persisted.pf_token.as_deref());
-                    s.persisted.kill_switch = false;
-                    s.persisted.pf_token = None;
+                    let tok = s.persisted.pf_token.take();
+                    killswitch::disable(tok.as_deref());
                 }
                 s.persisted.save();
                 Ok(s.status_json())
@@ -348,6 +379,34 @@ async fn serve_conn(shared: Shared, stream: UnixStream) {
     }
 }
 
+/// Retries DNS restoration & orphan `172.19.0.2` cleanup during early boot (e.g. after a macOS
+/// system upgrade when `configd` / `SystemConfiguration` may not be ready at `RunAtLoad` time).
+async fn boot_recover_network(shared: Shared) {
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut s = shared.lock().await;
+        if s.child.is_some() || s.session.is_some() {
+            // User already initiated an active VPN session; leave tunnel DNS & pf alone.
+            return;
+        }
+        if killswitch::is_loaded() {
+            let tok = s.persisted.pf_token.take();
+            killswitch::disable(tok.as_deref());
+        }
+        let ok = if let Some(ref backup) = s.persisted.dns_backup {
+            dns::restore_dns(backup)
+        } else {
+            dns::cleanup_orphan_tun_dns()
+        };
+        if ok {
+            if s.persisted.dns_backup.take().is_some() {
+                s.persisted.save();
+            }
+            return;
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if unsafe { libc::geteuid() } != 0 {
@@ -356,20 +415,28 @@ async fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(DATA_DIR)?;
 
     let mut persisted = Persisted::load();
-    // Recover from a crash / reboot: the core is not running, so restore DNS.
-    if let Some(backup) = persisted.dns_backup.take() {
-        dns::restore_dns(&backup);
-    }
-    // Kill switch survives reboots: re-arm it before anything else.
-    if persisted.kill_switch {
-        match killswitch::enable() {
-            Ok(token) => persisted.pf_token = Some(token),
-            Err(e) => eprintln!("failed to re-arm kill switch: {e}"),
-        }
+    // Cold boot / OS upgrade safety: NEVER arm `pf` while `sing-box` is not running, otherwise
+    // macOS Setup Assistant (Wi-Fi selection / Apple activation) or captive-portal Wi-Fi is locked out.
+    // User's `persisted.kill_switch` preference stays saved and will auto-arm on next `Start`.
+    let stale_token = persisted.pf_token.take();
+    killswitch::disable(stale_token.as_deref());
+
+    // Restore system DNS (and sweep any orphan `172.19.0.2` entry). Only clear `dns_backup`
+    // once `configd` actually accepts the change; otherwise retry in the background.
+    let dns_clean = if let Some(ref backup) = persisted.dns_backup {
+        dns::restore_dns(backup)
+    } else {
+        dns::cleanup_orphan_tun_dns()
+    };
+    if dns_clean {
+        persisted.dns_backup = None;
     }
     persisted.save();
 
     let shared: Shared = Arc::new(Mutex::new(State { persisted, ..Default::default() }));
+    if !dns_clean {
+        tokio::spawn(boot_recover_network(shared.clone()));
+    }
 
     let _ = std::fs::remove_file(SOCKET_PATH);
     let listener = UnixListener::bind(SOCKET_PATH)?;
@@ -388,7 +455,7 @@ async fn main() -> anyhow::Result<()> {
             _ = int.recv() => break,
         }
     }
-    // Graceful shutdown: stop core and restore DNS. The kill switch deliberately stays.
+    // Graceful shutdown / OS reboot: stop core, restore DNS, and disarm pf cleanly.
     stop_core(&shared).await;
     let _ = std::fs::remove_file(SOCKET_PATH);
     Ok(())

@@ -24,7 +24,7 @@ async fn helper_info() -> Value {
         "reachable": ping.is_ok(),
         "version": ping.ok().and_then(|v| v.get("version").cloned()),
         // Matches the bundled exitguard-helper protocol version so UI-only upgrades don't demand helper reinstall.
-        "bundled_version": "0.3.0",
+        "bundled_version": "0.3.1",
         "app_version": env!("CARGO_PKG_VERSION"),
         "data_dir": helper::DATA_DIR,
     })

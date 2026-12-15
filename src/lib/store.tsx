@@ -214,12 +214,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         await api.helper({ cmd: 'set_kill_switch', enabled: on });
         await refresh();
-        toast(on ? '断网保护已开启' : '断网保护已关闭');
+        toast(
+          on
+            ? status?.running
+              ? '断网保护已开启并挂载生效'
+              : '断网保护已开启（连接后自动挂载，断开/重启不锁 Wi-Fi）'
+            : '断网保护已关闭',
+        );
       } catch (e) {
         setError(errMsg(e));
       }
     },
-    [refresh, toast],
+    [refresh, toast, status?.running],
   );
 
   const subUpdatingRef = useRef(false);
@@ -329,9 +335,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
 
     const ks = status?.kill_switch_active
-      ? '断网保护：已生效'
+      ? '断网保护：已挂载生效'
       : status?.kill_switch
-        ? '断网保护：已开启'
+        ? '断网保护：随连接启用'
         : '断网保护：未开启';
     const subline = status?.exit?.fault && running ? `${ks} · ${status.exit.message ?? ''}`.slice(0, 56) : ks;
 

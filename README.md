@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README_EN.md)
 
-![Version](https://img.shields.io/badge/version-v0.4.0-10b981)
+![Version](https://img.shields.io/badge/version-v0.4.1-10b981)
 ![Platform](https://img.shields.io/badge/platform-macOS%2012%2B%20(Apple%20Silicon)-111827)
 ![Core](https://img.shields.io/badge/core-sing--box%201.14-059669)
 ![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20React%2019%20%2B%20Rust-3b82f6)
@@ -18,9 +18,10 @@
 
 ## 下载与安装（macOS Apple Silicon）
 
-前往 [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest) 下载最新版（`v0.4.0`，macOS 12+ · Apple Silicon M1/M2/M3/M4）：
+前往 [**GitHub Releases**](https://github.com/lesliechan111/ExitGuard/releases/latest) 下载最新版（`v0.4.1`，macOS 12+ · Apple Silicon M1/M2/M3/M4）：
 
-- **DMG 安装镜像**：[`ExitGuard_0.4.0_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.4.0/ExitGuard_0.4.0_aarch64.dmg)
+- **DMG 安装镜像**：[`ExitGuard_0.4.1_aarch64.dmg`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.4.1/ExitGuard_0.4.1_aarch64.dmg)
+- **App 压缩包**：[`ExitGuard_0.4.1_macos_aarch64_app.zip`](https://github.com/lesliechan111/ExitGuard/releases/download/v0.4.1/ExitGuard_0.4.1_macos_aarch64_app.zip)
 
 1. 双击打开 `.dmg`，将 **ExitGuard.app** 拖入 `/Applications`（应用程序）。
 2. 因安装包暂未附加 Apple Developer ID 公证，从浏览器下载后首次启动若提示「无法验证开发者 / 已损坏」，在终端执行一次：
@@ -29,8 +30,7 @@
    ```
    即可正常打开。
 3. **升级说明**：
-   - 从 `v0.3.0` 升级至 `v0.4.0` 只需覆盖 `ExitGuard.app`，无需重装系统守护服务；
-   - 从 `v0.2.x` 升级至 `v0.4.0` 建议在应用内 **「设置 → 系统服务 → 覆盖安装」** 一次，以启用 `v0.3.0` 守护进程的休眠唤醒自愈、逐跳故障诊断与 10 MiB 日志自动轮转能力。
+   - 升级至 `v0.4.1` 后，请在应用内点击一次 **「设置 → 系统服务 → 重新安装」** 将特权守护服务升级至 `v0.3.1`（修复 macOS 系统更新/重启进入「设置助理」选 Wi-Fi 时的防火墙死锁，并增强开机早期 DNS 重试自愈与孤儿 `172.19.0.2` 自动清理）。
 
 ## v0.4.0 全新亮点（桌面工作台 UI 2.0 + 稳定性升级）
 

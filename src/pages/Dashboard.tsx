@@ -72,6 +72,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     info,
     busy,
     connectWith,
+    disconnect,
     selectExit,
     setOverseasMode,
     setKillSwitch,
@@ -358,10 +359,21 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
         </div>
       )}
 
+      {!running && (status?.kill_switch_active || status?.dns_override) && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-400 flex items-center justify-between gap-3">
+          <span>
+            内核意外退出，连接期断网防泄漏仍在拦截非隧道流量以防裸连。可点击右上角重新连接，或解除阻断恢复直连网络。
+          </span>
+          <Button variant="outline" size="xs" disabled={busy} onClick={disconnect}>
+            恢复直连网络
+          </Button>
+        </div>
+      )}
+
       {helperOutdated && (
         <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-500 flex items-center justify-between gap-3">
           <span>
-            系统守护服务版本较旧（v{info?.version} → v{info?.bundled_version}），覆盖安装后可启用最新自愈与分流特性。
+            系统守护服务有重要安全更新（v{info?.version} → v{info?.bundled_version}：修复 macOS 系统升级/重启设置助理卡 Wi-Fi 并增强开机 DNS 自愈），请覆盖安装。
           </span>
           <Button variant="default" size="xs" onClick={() => go('settings')}>
             去覆盖安装
@@ -454,7 +466,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
           </div>
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>
-              pf 断网保护：{status?.kill_switch_active ? '已生效' : status?.kill_switch ? '已开启' : '未开启'}
+              pf 断网保护：{status?.kill_switch_active ? '已挂载生效' : status?.kill_switch ? '随连接启动' : '未开启'}
             </span>
             <button
               type="button"
@@ -774,9 +786,16 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
 
             <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="space-y-0.5">
-                <div className="text-xs font-medium">macOS pf 防火墙断网保护 (Kill Switch)</div>
+                <div className="text-xs font-medium flex items-center gap-1.5">
+                  <span>macOS pf 防火墙断网保护 (Kill Switch)</span>
+                  {status?.kill_switch_active ? (
+                    <Badge variant="success">已挂载</Badge>
+                  ) : status?.kill_switch ? (
+                    <Badge variant="secondary">随连接启用</Badge>
+                  ) : null}
+                </div>
                 <div className="text-[11.5px] text-muted-foreground">
-                  内核退出、断开或重启电脑后，封死所有绕过隧道的直连出网
+                  连接期间生效（内核崩溃仍锁死防裸连）；主动断开或系统更新重启时自动放行 Wi-Fi
                 </div>
               </div>
               <Switch checked={!!status?.kill_switch} disabled={!helperOk} onChange={setKillSwitch} />
