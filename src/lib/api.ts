@@ -7,6 +7,17 @@ export interface ExitStatus {
   last_check?: number | null;
   lockdown: boolean;
   message?: string | null;
+  fault?: 'local_offline' | 'relay_unreachable' | 'exit_auth' | 'exit_unreachable' | 'ip_mismatch' | string | null;
+  relay_delay_ms?: number | null;
+}
+
+export interface TrayStatePayload {
+  running: boolean;
+  headline: string;
+  subline: string;
+  mode: string;
+  selected_exit_id: string;
+  exits: { id: string; label: string }[];
 }
 
 export interface HelperStatus {
@@ -48,6 +59,12 @@ export const api = {
   conflicts: () => invoke<string[]>('detect_conflicts'),
   loadProfile: () => invoke<string | null>('load_profile'),
   saveProfile: (content: string) => invoke<void>('save_profile', { content }),
+  saveBackupFile: (filename: string, content: string) =>
+    invoke<string>('save_backup_file', { filename, content }),
+  notifySystem: (subtitle: string, body: string) =>
+    invoke<void>('notify_system', { subtitle, body }),
+  syncTray: (state: TrayStatePayload) => invoke<void>('sync_tray', { state }),
+  setDockVisible: (visible: boolean) => invoke<void>('set_dock_visible', { visible }),
 };
 
 export function errMsg(e: unknown): string {

@@ -186,6 +186,7 @@ async fn start_core(shared: &Shared, req: Request) -> anyhow::Result<Value> {
     }
 
     tokio::spawn(monitor::run(shared.clone(), generation));
+    tokio::spawn(monitor::watch_network(shared.clone(), generation));
     tokio::spawn(watch_core(shared.clone(), generation, path));
     Ok(shared.lock().await.status_json())
 }

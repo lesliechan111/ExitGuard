@@ -80,7 +80,47 @@ pub async fn check(config_path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB
+const KEEP_TAIL_BYTES: usize = 512 * 1024; // 512 KiB retained in .1 on rotation
+
+/// Rotate a single log file in place when it exceeds `max_bytes`.
+/// Because sing-box and helper stderr open logs with `O_APPEND`, copying the tail to `<path>.1`
+/// and truncating `<path>` to 0 bytes safely reclaims disk space without restarting the daemon.
+pub fn rotate_file_if_needed(path: &str, max_bytes: u64, keep_tail: usize) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() <= max_bytes {
+        return false;
+    }
+    if let Ok(bytes) = std::fs::read(path) {
+        let start = if bytes.len() > keep_tail {
+            let raw_start = bytes.len() - keep_tail;
+            // Align to next newline so we never split a UTF-8 sequence or log line.
+            bytes[raw_start..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map(|off| raw_start + off + 1)
+                .unwrap_or(raw_start)
+        } else {
+            0
+        };
+        let _ = std::fs::write(format!("{path}.1"), &bytes[start..]);
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).truncate(true).open(path) {
+        let _ = f.set_len(0);
+    }
+    true
+}
+
+pub fn rotate_logs_if_needed() {
+    for name in ["core.log", "core.stderr.log", "helper.log"] {
+        rotate_file_if_needed(&data(name), MAX_LOG_BYTES, KEEP_TAIL_BYTES);
+    }
+}
+
 pub async fn spawn(config_path: &str) -> anyhow::Result<Child> {
+    rotate_logs_if_needed();
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -111,11 +151,28 @@ pub async fn terminate(child: &mut Child) {
     let _ = child.kill().await;
 }
 
+pub fn tail_log_at(primary_path: &str, lines: usize) -> String {
+    let cur = std::fs::read_to_string(primary_path).unwrap_or_default();
+    let cur_lines: Vec<&str> = cur.lines().collect();
+    if cur_lines.len() >= lines {
+        return cur_lines[cur_lines.len() - lines..].join("\n");
+    }
+    let backup_path = format!("{primary_path}.1");
+    let prev = std::fs::read_to_string(&backup_path).unwrap_or_default();
+    if prev.is_empty() {
+        return cur_lines.join("\n");
+    }
+    let need_prev = lines - cur_lines.len();
+    let prev_lines: Vec<&str> = prev.lines().collect();
+    let prev_start = prev_lines.len().saturating_sub(need_prev);
+    let mut combined: Vec<&str> = Vec::with_capacity(lines);
+    combined.extend_from_slice(&prev_lines[prev_start..]);
+    combined.extend_from_slice(&cur_lines);
+    combined.join("\n")
+}
+
 pub fn tail_log(lines: usize) -> String {
-    let content = std::fs::read_to_string(data("core.log")).unwrap_or_default();
-    let all: Vec<&str> = content.lines().collect();
-    let start = all.len().saturating_sub(lines);
-    all[start..].join("\n")
+    tail_log_at(&data("core.log"), lines)
 }
 
 #[cfg(test)]
@@ -188,5 +245,27 @@ mod tests {
             }]
         });
         assert!(sanitize(cert_path).is_err());
+    }
+
+    #[test]
+    fn rotates_oversized_log_and_preserves_tail_across_backup() {
+        let dir = std::env::temp_dir().join(format!("eg-log-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let log_path = dir.join("core.log");
+        let log_str = log_path.to_string_lossy().to_string();
+
+        let mut payload = String::new();
+        for i in 0..200 {
+            payload.push_str(&format!("line-{i:04}-abcdefghijklmnopqrstuvwxyz\n"));
+        }
+        std::fs::write(&log_path, &payload).unwrap();
+        assert!(rotate_file_if_needed(&log_str, 1024, 512));
+        assert_eq!(std::fs::metadata(&log_path).unwrap().len(), 0);
+        // Append one fresh line after rotation and confirm `tail_log_at` stitches `.1` + current.
+        std::fs::write(&log_path, "line-0200-fresh\n").unwrap();
+        let tailed = tail_log_at(&log_str, 5);
+        assert!(tailed.contains("line-0199-abcdefghijklmnopqrstuvwxyz"));
+        assert!(tailed.ends_with("line-0200-fresh"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

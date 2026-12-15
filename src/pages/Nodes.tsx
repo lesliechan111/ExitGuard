@@ -1,9 +1,22 @@
 import { useState } from 'react';
-import { useStore } from '../lib/store';
-import { api, errMsg } from '../lib/api';
-import { formatBytes, newId, parseUserInfo, type Subscription } from '../lib/profile';
+import { CloudDownload, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { parseSubscription } from '../core/subscription';
 import { isLikelyHttpProxyUri, isSubscriptionOrWebUrl, SUPPORTED_SCHEMES } from '../core/uri';
+import { api, errMsg } from '../lib/api';
+import { formatBytes, newId, parseUserInfo, type Subscription } from '../lib/profile';
+import { useStore } from '../lib/store';
+import { cn } from '../lib/utils';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Select,
+  Textarea,
+} from '../components/ui/primitives';
 
 function looksStructuredConfig(text: string): boolean {
   const t = text.trim();
@@ -15,7 +28,7 @@ function looksLikeHtml(text: string): boolean {
 }
 
 export default function Nodes() {
-  const { profile, update, toast } = useStore();
+  const { profile, update, refreshSubscriptions, toast } = useStore();
   const [url, setUrl] = useState('');
   const [raw, setRaw] = useState('');
   const [name, setName] = useState('');
@@ -55,7 +68,7 @@ export default function Nodes() {
           throw new Error('请输入 http(s) 订阅链接');
         }
         if (isLikelyHttpProxyUri(u)) {
-          throw new Error('这看起来是单个 HTTP 代理节点而非订阅链接；中转节点请在「粘贴节点 / 配置」导入，落地出口请在「出口 IP」填写');
+          throw new Error('这看起来是单个 HTTP 代理节点而非订阅链接；落地出口请到「独享出口池」添加');
         }
         const sub = await fetchAsSubscription(u, name);
         update((p) => ({ ...p, subscriptions: [...p.subscriptions, sub] }));
@@ -93,10 +106,12 @@ export default function Nodes() {
       }
 
       const res = parseSubscription(text);
-      if (res.nodes.length === 0) throw new Error(`没有解析到可用节点${res.errors[0] ? `：${res.errors[0].reason}` : ''}`);
+      if (res.nodes.length === 0) {
+        throw new Error(`没有解析到可用节点${res.errors[0] ? `：${res.errors[0].reason}` : ''}`);
+      }
       const sub: Subscription = {
         id: newId(),
-        name: name.trim() || '手动导入',
+        name: name.trim() || '手动导入节点组',
         nodes: res.nodes,
         updatedAt: Date.now(),
         errors: res.errors.length,
@@ -123,10 +138,18 @@ export default function Nodes() {
       update((p) => ({
         ...p,
         subscriptions: p.subscriptions.map((x) =>
-          x.id === s.id ? { ...x, nodes: res.nodes, updatedAt: Date.now(), userinfo: parseUserInfo(r.userinfo), errors: res.errors.length } : x,
+          x.id === s.id
+            ? {
+                ...x,
+                nodes: res.nodes,
+                updatedAt: Date.now(),
+                userinfo: parseUserInfo(r.userinfo),
+                errors: res.errors.length,
+              }
+            : x,
         ),
       }));
-      toast(`已更新：${res.nodes.length} 个节点（重新连接后生效）`);
+      toast(`已更新：${res.nodes.length} 个节点（重连后载入新列表）`);
     } catch (e) {
       toast(errMsg(e));
     } finally {
@@ -134,59 +157,176 @@ export default function Nodes() {
     }
   };
 
-  const remove = (id: string) => update((p) => ({ ...p, subscriptions: p.subscriptions.filter((x) => x.id !== id) }));
+  const remove = (id: string) =>
+    update((p) => ({ ...p, subscriptions: p.subscriptions.filter((x) => x.id !== id) }));
+  const hasUrlSubs = profile.subscriptions.some((s) => !!s.url);
+
+  const refreshAll = async () => {
+    setBusy('all');
+    try {
+      await refreshSubscriptions({ force: true, silent: false });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
-    <div className="page">
-      <h2>机场订阅 <small className="muted">只作为中转跳板，不会作为最终出口</small></h2>
-
-      <section className="card">
-        <div className="tabs">
-          <button className={mode === 'url' ? 'active' : ''} onClick={() => setMode('url')}>订阅链接</button>
-          <button className={mode === 'paste' ? 'active' : ''} onClick={() => setMode('paste')}>粘贴节点 / 配置</button>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold">机场中转订阅源</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            仅用作连接独享出口的前置跳板或按需大流量分流（断网保护开启时亦可由守护进程安全拉取更新）
+          </p>
         </div>
-        {mode === 'url' ? (
-          <input className="input" placeholder="https://… 支持 Clash / Mihomo / sing-box / 通用 Base64 订阅" value={url} onChange={(e) => setUrl(e.target.value)} />
-        ) : (
-          <textarea className="input" rows={6} placeholder={'每行一个节点链接、直接粘贴 Clash YAML / sing-box JSON，或粘贴订阅链接自动拉取\n支持: ' + SUPPORTED_SCHEMES.join(', ')} value={raw} onChange={(e) => setRaw(e.target.value)} />
-        )}
-        <div className="row gap">
-          <input className="input" style={{ maxWidth: 240 }} placeholder="名称（可选）" value={name} onChange={(e) => setName(e.target.value)} />
-          <span className="spacer" />
-          <button className="btn primary" disabled={busy === 'add'} onClick={add}>{busy === 'add' ? '导入中…' : '导入'}</button>
-        </div>
-      </section>
 
-      {profile.subscriptions.map((s) => (
-        <section className="card" key={s.id}>
-          <header>
-            {s.name}
-            <span className="badge">{s.nodes.length} 节点</span>
-            {s.errors ? <span className="badge warn">{s.errors} 不支持</span> : null}
-            <span className="spacer" />
-            {s.url && <button className="btn tiny" disabled={busy === s.id} onClick={() => refreshSub(s)}>{busy === s.id ? '更新中…' : '更新'}</button>}
-            <button className="btn tiny ghost" onClick={() => remove(s.id)}>删除</button>
-          </header>
-          {s.userinfo?.total ? (
-            <div className="quota">
-              <div className="bar"><span style={{ width: `${Math.min(100, (((s.userinfo.upload ?? 0) + (s.userinfo.download ?? 0)) / s.userinfo.total) * 100)}%` }} /></div>
-              <small className="muted">
-                已用 {formatBytes((s.userinfo.upload ?? 0) + (s.userinfo.download ?? 0))} / {formatBytes(s.userinfo.total)}
-                {s.userinfo.expire ? ` · 到期 ${new Date(s.userinfo.expire * 1000).toLocaleDateString()}` : ''}
-              </small>
-            </div>
-          ) : null}
-          <div className="node-grid">
-            {s.nodes.map((n) => (
-              <div className="node" key={n.name}>
-                <span className="node-name">{n.name}</span>
-                <span className="badge">{n.protocol}</span>
-              </div>
-            ))}
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">后台自动更新</span>
+          <Select
+            value={profile.subAutoUpdateHours ?? 24}
+            onChange={(e) => update((p) => ({ ...p, subAutoUpdateHours: Number(e.target.value) }))}
+            className="w-32"
+          >
+            <option value={6}>每 6 小时</option>
+            <option value={12}>每 12 小时</option>
+            <option value={24}>每 24 小时</option>
+            <option value={0}>关闭自动更新</option>
+          </Select>
+          {hasUrlSubs && (
+            <Button variant="secondary" size="sm" disabled={!!busy} onClick={refreshAll}>
+              <RefreshCw className={cn('h-3.5 w-3.5', busy === 'all' && 'animate-spin')} />
+              {busy === 'all' ? '更新中…' : '全部更新'}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5">
+            <button
+              type="button"
+              onClick={() => setMode('url')}
+              className={cn(
+                'px-3 py-1 rounded-md text-xs cursor-pointer transition-colors',
+                mode === 'url' ? 'bg-card font-semibold shadow-2xs' : 'text-muted-foreground',
+              )}
+            >
+              订阅链接导入
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('paste')}
+              className={cn(
+                'px-3 py-1 rounded-md text-xs cursor-pointer transition-colors',
+                mode === 'paste' ? 'bg-card font-semibold shadow-2xs' : 'text-muted-foreground',
+              )}
+            >
+              粘贴节点 / Clash / JSON
+            </button>
           </div>
-          <small className="muted">更新于 {new Date(s.updatedAt).toLocaleString()}</small>
-        </section>
-      ))}
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {mode === 'url' ? (
+            <Input
+              placeholder="https://… 支持 Clash / Mihomo YAML、sing-box JSON、通用 Base64 订阅"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          ) : (
+            <Textarea
+              rows={5}
+              className="font-mono text-xs"
+              placeholder={
+                '每行一个节点链接、直接粘贴 Clash YAML / sing-box JSON，或粘贴订阅 URL 自动识别\n支持协议: ' +
+                SUPPORTED_SCHEMES.join(', ')
+              }
+              value={raw}
+              onChange={(e) => setRaw(e.target.value)}
+            />
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <Input
+              className="max-w-[240px]"
+              placeholder="备注名称（可选）"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Button variant="default" disabled={busy === 'add'} onClick={add}>
+              {mode === 'url' ? <CloudDownload className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              {busy === 'add' ? '拉取解析中…' : '导入订阅'}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {profile.subscriptions.map((s) => {
+        const used = (s.userinfo?.upload ?? 0) + (s.userinfo?.download ?? 0);
+        const total = s.userinfo?.total ?? 0;
+        const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
+        return (
+          <Card key={s.id}>
+            <CardHeader>
+              <div className="flex items-center gap-2 flex-wrap">
+                <CardTitle>{s.name}</CardTitle>
+                <Badge variant="info">{s.nodes.length} 节点</Badge>
+                {s.errors ? <Badge variant="warning">{s.errors} 不支持已跳过</Badge> : null}
+                <span className="text-xs text-muted-foreground">
+                  更新于 {new Date(s.updatedAt).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {s.url && (
+                  <Button variant="outline" size="xs" disabled={busy === s.id} onClick={() => refreshSub(s)}>
+                    <RefreshCw className={cn('h-3 w-3', busy === s.id && 'animate-spin')} />
+                    {busy === s.id ? '更新中…' : '更新'}
+                  </Button>
+                )}
+                <Button variant="ghost" size="xs" onClick={() => remove(s.id)}>
+                  <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {total > 0 && (
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full rounded-full bg-secondary overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>
+                      流量已用 {formatBytes(used)} / {formatBytes(total)} ({pct.toFixed(1)}%)
+                    </span>
+                    {s.userinfo?.expire ? (
+                      <span>到期 {new Date(s.userinfo.expire * 1000).toLocaleDateString()}</span>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
+                {s.nodes.map((n) => (
+                  <div
+                    key={n.name}
+                    className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate font-medium" title={n.name}>
+                      {n.name}
+                    </span>
+                    <Badge variant="secondary" className="font-mono">
+                      {n.protocol}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })}
     </div>
   );
 }

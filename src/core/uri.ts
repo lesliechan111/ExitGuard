@@ -98,9 +98,116 @@ function parseSS(uri: string): ProxyNode {
   });
 }
 
+// ---------------------------------------------------------------- Shadowrocket base64 vmess/vless
+// Shadowrocket exports `vless://` and `vmess://` as:
+//   scheme://<base64([cipher:]uuid@host:port)>?remarks=...&obfs=websocket&path=/ws&obfsParam=host&tls=1&peer=sni&xtls=2&pbk=...&sid=...
+function tryParseShadowrocketV2(scheme: 'vless' | 'vmess', uri: string): ProxyNode | null {
+  const withoutScheme = uri.slice(`${scheme}://`.length);
+  const hashIdx = withoutScheme.indexOf('#');
+  const hash = hashIdx >= 0 ? withoutScheme.slice(hashIdx) : '';
+  const beforeHash = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+  const qIdx = beforeHash.indexOf('?');
+  const rawAuth = (qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash).replace(/\/$/, '');
+  const query = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : '';
+
+  if (!rawAuth || rawAuth.includes('@') || !looksLikeBase64(rawAuth)) return null;
+  let decoded: string;
+  try {
+    decoded = b64decode(rawAuth).trim();
+  } catch {
+    return null;
+  }
+  // If `decoded` is JSON, let standard v2rayN `vmess://base64(json)` handle it.
+  if (decoded.startsWith('{')) return null;
+
+  const at = decoded.lastIndexOf('@');
+  if (at < 0) return null;
+  const userPart = decoded.slice(0, at);
+  const hostPort = decoded.slice(at + 1);
+  const hp = hostPort.match(/^\[?([^\]]+?)\]?:(\d+)$/);
+  if (!hp) return null;
+
+  const colon = userPart.indexOf(':');
+  const rawCipher = colon >= 0 ? userPart.slice(0, colon) : 'auto';
+  const uuid = dec(colon >= 0 ? userPart.slice(colon + 1) : userPart);
+  if (!uuid) return null;
+
+  const params = new URLSearchParams(query);
+  const gp = (...keys: string[]): string | undefined => {
+    for (const k of keys) {
+      const v = params.get(k);
+      if (v != null && v !== '') return v;
+    }
+    return undefined;
+  };
+
+  const name = gp('remarks', 'remark') ? dec(gp('remarks', 'remark')!) : hash ? decodeName(hash) : '';
+  const rawObfs = (gp('obfs', 'type', 'network') ?? 'tcp').toLowerCase();
+  const netType =
+    rawObfs === 'websocket' || rawObfs === 'ws'
+      ? 'ws'
+      : rawObfs === 'h2'
+        ? 'http'
+        : rawObfs === 'grpc'
+          ? 'grpc'
+          : 'tcp';
+  const hostHeader = gp('obfsParam', 'obfs-host', 'host');
+  const path = gp('path');
+  const pbk = gp('pbk', 'publicKey');
+  const sid = gp('sid', 'shortId');
+  const xtls = gp('xtls');
+  const secParam = (gp('security') ?? '').toLowerCase();
+  const tlsEnabled =
+    truthy(gp('tls')) || !!xtls || !!pbk || ['tls', 'xtls', 'reality'].includes(secParam);
+
+  const tls = buildTls({
+    enabled: tlsEnabled,
+    sni: gp('peer', 'sni', 'servername') || hostHeader,
+    insecure: truthy(gp('allowInsecure', 'insecure', 'skip-cert-verify')),
+    alpn: splitList(gp('alpn')),
+    fingerprint: gp('fp', 'fingerprint'),
+    realityPublicKey: pbk,
+    realityShortId: sid,
+  });
+  const transport = buildTransport({
+    type: netType,
+    host: hostHeader,
+    path,
+    serviceName: gp('serviceName', 'service_name') ?? path,
+    headerType: rawObfs === 'http' ? 'http' : gp('headerType'),
+  });
+
+  if (scheme === 'vless') {
+    const rawFlow = gp('flow') ?? (xtls === '2' ? 'xtls-rprx-vision' : undefined);
+    return makeNode('vless', name, hp[1], toPort(hp[2]), {
+      uuid,
+      flow: rawFlow && rawFlow !== 'none' ? rawFlow.replace(/-udp443$/, '') : undefined,
+      tls,
+      transport,
+      packet_encoding: gp('packetEncoding') ?? 'xudp',
+    });
+  }
+
+  const normCipher =
+    rawCipher.toLowerCase() === 'chacha20-ietf-poly1305'
+      ? 'chacha20-poly1305'
+      : rawCipher || 'auto';
+  const allowedVmessCiphers = new Set(['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305']);
+  return makeNode('vmess', name, hp[1], toPort(hp[2]), {
+    uuid,
+    security: allowedVmessCiphers.has(normCipher) ? normCipher : 'auto',
+    alter_id: parseInt(gp('aid', 'alterId') ?? '0', 10) || 0,
+    tls,
+    transport,
+    packet_encoding: 'xudp',
+  });
+}
+
 // ---------------------------------------------------------------- vmess
 
 function parseVmess(uri: string): ProxyNode {
+  const sr = tryParseShadowrocketV2('vmess', uri);
+  if (sr) return sr;
   const body = uri.slice('vmess://'.length).split('#')[0];
   let j: Record<string, unknown>;
   try {
@@ -168,6 +275,8 @@ function transportFromQuery(u: URL) {
 }
 
 function parseVless(uri: string): ProxyNode {
+  const sr = tryParseShadowrocketV2('vless', uri);
+  if (sr) return sr;
   const u = parseUrl(uri);
   const flow = q(u, 'flow');
   return makeNode('vless', decodeName(u.hash), hostOf(u), toPort(u.port), {

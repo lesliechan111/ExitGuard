@@ -26,6 +26,10 @@ pub struct ExitStatus {
     pub last_check: Option<u64>,
     pub lockdown: bool,
     pub message: Option<String>,
+    /// Structured fault isolation code when blocked: `local_offline` | `relay_unreachable` | `exit_auth` | `exit_unreachable` | `ip_mismatch`.
+    pub fault: Option<String>,
+    /// Measured Hop-1 (airport relay) latency in ms during fault isolation, when available.
+    pub relay_delay_ms: Option<u64>,
 }
 
 pub struct Session {

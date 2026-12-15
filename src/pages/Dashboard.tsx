@@ -1,12 +1,39 @@
-import { useEffect, useState } from 'react';
-import { useStore } from '../lib/store';
-import { activeExit, allRelayNodes, checkReady, formatBytes, type PinnedDomain } from '../lib/profile';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  Check,
+  Copy,
+  Gauge,
+  Link2,
+  Lock,
+  Plus,
+  Shield,
+  ShieldAlert,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import { describeDomainRule, normalizeRuleInput, type DomainMatchKind } from '../core/domainRule';
 import { AIRPORT_PRESETS, resolveAirportDomains } from '../core/presets';
-import { api, errMsg } from '../lib/api';
 import type { OverseasMode } from '../core/types';
-
-type Phase = 'off' | 'checking' | 'ok' | 'blocked' | 'error';
+import { api, errMsg } from '../lib/api';
+import { activeExit, allRelayNodes, checkReady, formatBytes, type PinnedDomain } from '../lib/profile';
+import { useStore } from '../lib/store';
+import { buildTerminalProxyCmd, cn } from '../lib/utils';
+import { LiveTopologyBeam, type BeamPhase } from '../components/LiveTopologyBeam';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Dialog,
+  Input,
+  Select,
+  Switch,
+  Textarea,
+} from '../components/ui/primitives';
 
 function phaseOf(
   running: boolean,
@@ -14,7 +41,7 @@ function phaseOf(
   state?: string,
   lockdown?: boolean,
   hasError?: boolean,
-): Phase {
+): BeamPhase {
   if (!running) return hasError ? 'error' : 'off';
   if (state === 'checking') return 'checking';
   if (mode === 'airport') {
@@ -25,49 +52,17 @@ function phaseOf(
   return 'checking';
 }
 
-function phaseText(phase: Phase, mode: OverseasMode, exitName?: string): { title: string; sub: string } {
-  if (phase === 'error') return { title: '内核异常', sub: '断网保护与 DNS 劫持仍然生效' };
-  if (mode === 'airport') {
-    switch (phase) {
-      case 'off':
-        return { title: '未连接 · 直连机场', sub: '一键开启后：国内直连，全部海外流量直连机场节点（不经过独享出口）' };
-      case 'checking':
-        return { title: '正在检测机场连通性…', sub: '系统 DNS 与防泄漏保护已启动' };
-      case 'ok':
-        return { title: '已保护 · 直连机场', sub: '所有海外流量由机场节点直接出网（省独享出口流量，防 DNS / IPv6 泄漏生效中）' };
-      case 'blocked':
-        return { title: '机场节点不可达', sub: '当前选中的机场节点无法出网，请在下方切换其他机场节点' };
-    }
-  }
-  if (mode === 'ai_split') {
-    switch (phase) {
-      case 'off':
-        return { title: '未连接 · 按需分流', sub: '一键开启后：默认所有海外走独享出口 IP，仅你勾选的大流量服务走机场' };
-      case 'checking':
-        return { title: '正在校验独享出口…', sub: '确认出口 IP 无误前，默认走独享出口的海外流量暂不放行' };
-      case 'ok':
-        return { title: '已保护 · 按需分流', sub: `默认所有海外已锁定在「${exitName ?? '独享出口'}」，仅已勾选服务走机场直出` };
-      case 'blocked':
-        return { title: '默认海外流量已阻断保护', sub: '独享出口异常，所有未勾选分流的海外服务绝不回落到机场共享 IP' };
-    }
-  }
-  switch (phase) {
-    case 'off':
-      return { title: '未连接 · 独享出口', sub: '一键开启后：国内直连，海外全部经由当前选中的独享出口 IP' };
-    case 'checking':
-      return { title: '正在校验出口…', sub: '确认出口 IP 无误前，海外流量暂不放行' };
-    case 'ok':
-      return { title: '已保护 · 独享出口', sub: `所有海外流量均从锁定的「${exitName ?? '独享出口'}」发出` };
-    case 'blocked':
-      return { title: '海外流量已阻断', sub: '独享出口异常，宁可不通也绝不回落到其他 IP' };
-  }
+export function Toggle({
+  checked,
+  onChange,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
+  return <Switch checked={checked} onChange={onChange} disabled={disabled} />;
 }
-
-const MODES: { id: OverseasMode; title: string; desc: string }[] = [
-  { id: 'exit', title: '全部走独享出口', desc: '所有海外锁死在选中出口 IP' },
-  { id: 'ai_split', title: '按需分流走机场', desc: '默认海外走独享 IP，仅勾选项走机场' },
-  { id: 'airport', title: '直连机场', desc: '全部海外走机场，不消耗独享流量' },
-];
 
 export default function Dashboard({ go }: { go: (page: string) => void }) {
   const {
@@ -76,35 +71,39 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     status,
     info,
     busy,
-    connect,
     connectWith,
-    disconnect,
     selectExit,
     setOverseasMode,
     setKillSwitch,
     clash,
     toast,
   } = useStore();
+
   const running = !!status?.running;
   const exit = status?.exit;
   const mode = profile.overseasMode;
   const curExit = activeExit(profile);
   const phase = phaseOf(running, mode, exit?.state, exit?.lockdown, !!status?.last_error);
-  const hero = phaseText(phase, mode, curExit?.name);
   const nodes = allRelayNodes(profile);
   const ready = checkReady(profile);
   const usesRelay = mode === 'airport' || mode === 'ai_split' || curExit?.relayMode !== 'none';
 
   const [traffic, setTraffic] = useState<{ up: number; down: number; conns: number } | null>(null);
+  const [rate, setRate] = useState<{ up: number; down: number } | null>(null);
+  const lastSample = useRef<{ up: number; down: number; t: number } | null>(null);
   const [relayNow, setRelayNow] = useState<string | null>(null);
   const [delays, setDelays] = useState<Record<string, number>>({});
+  const [testingDelays, setTestingDelays] = useState(false);
   const [conflicts, setConflicts] = useState<string[]>([]);
+
+  const [relayDialogOpen, setRelayDialogOpen] = useState(false);
+  const [pinnedDialogOpen, setPinnedDialogOpen] = useState(false);
   const [showCustomAirport, setShowCustomAirport] = useState(false);
   const [customAirportText, setCustomAirportText] = useState(() => (profile.airportDomains ?? []).join('\n'));
   const [splitDirty, setSplitDirty] = useState(false);
-  const [showPinnedAdder, setShowPinnedAdder] = useState(false);
+
   const [newPinnedDomain, setNewPinnedDomain] = useState('');
-  const [newPinnedMatch, setNewPinnedMatch] = useState<'suffix' | 'exact' | 'keyword'>('suffix');
+  const [newPinnedMatch, setNewPinnedMatch] = useState<'suffix' | 'exact' | 'keyword'>('exact');
   const [newPinnedTarget, setNewPinnedTarget] = useState<string>('active');
 
   useEffect(() => {
@@ -121,6 +120,8 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   useEffect(() => {
     if (!running) {
       setTraffic(null);
+      setRate(null);
+      lastSample.current = null;
       setRelayNow(null);
       return;
     }
@@ -128,7 +129,25 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     const tick = async () => {
       try {
         const c = await clash<any>('GET', '/connections');
-        if (alive) setTraffic({ up: c.uploadTotal ?? 0, down: c.downloadTotal ?? 0, conns: c.connections?.length ?? 0 });
+        if (alive) {
+          const up = c.uploadTotal ?? 0;
+          const down = c.downloadTotal ?? 0;
+          const now = performance.now();
+          const prev = lastSample.current;
+          if (prev && now > prev.t) {
+            const dt = (now - prev.t) / 1000;
+            setRate({
+              up: Math.max(0, (up - prev.up) / dt),
+              down: Math.max(0, (down - prev.down) / dt),
+            });
+          }
+          lastSample.current = { up, down, t: now };
+          setTraffic({
+            up,
+            down,
+            conns: c.connections?.length ?? 0,
+          });
+        }
         if (usesRelay && nodes.length > 0) {
           const r = await clash<any>('GET', '/proxies/relay');
           const auto = r.now === 'relay-auto' ? (await clash<any>('GET', '/proxies/relay-auto')).now : null;
@@ -141,7 +160,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
       }
     };
     tick();
-    const t = window.setInterval(tick, 3000);
+    const t = window.setInterval(tick, 1500);
     return () => {
       alive = false;
       window.clearInterval(t);
@@ -156,7 +175,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     if (running && usesRelay) {
       try {
         await clash('PUT', '/proxies/relay', { name: name === 'auto' ? 'relay-auto' : name });
-        toast(mode === 'airport' ? '已切换机场出口节点' : '已切换机场中转节点');
+        toast(mode === 'airport' ? '已切换机场出口节点' : '已切换前置跳板节点');
       } catch (e) {
         toast(errMsg(e));
       }
@@ -164,25 +183,30 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   };
 
   const testDelays = async () => {
-    if (!running) return toast('请先连接');
-    const results: Record<string, number> = {};
-    await Promise.all(
-      nodes.slice(0, 60).map(async (n) => {
-        try {
-          const r = await clash<any>(
-            'GET',
-            `/proxies/${encodeURIComponent(n.name)}/delay?url=${encodeURIComponent('https://cp.cloudflare.com/generate_204')}&timeout=5000`,
-          );
-          results[n.name] = r.delay;
-        } catch {
-          results[n.name] = -1;
-        }
-      }),
-    );
-    setDelays(results);
+    if (!running) return toast('请先启动连接后再测速');
+    setTestingDelays(true);
+    try {
+      const results: Record<string, number> = {};
+      await Promise.all(
+        nodes.slice(0, 60).map(async (n) => {
+          try {
+            const r = await clash<any>(
+              'GET',
+              `/proxies/${encodeURIComponent(n.name)}/delay?url=${encodeURIComponent('https://cp.cloudflare.com/generate_204')}&timeout=5000`,
+            );
+            results[n.name] = r.delay;
+          } catch {
+            results[n.name] = -1;
+          }
+        }),
+      );
+      setDelays(results);
+    } finally {
+      setTestingDelays(false);
+    }
   };
 
-  const pin = async () => {
+  const pinCurrentIp = async () => {
     if (!curExit) return;
     try {
       await api.helper({ cmd: 'pin_exit', ip: exit?.observed ?? null });
@@ -197,6 +221,11 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     }
   };
 
+  const copyEnv = async () => {
+    await navigator.clipboard.writeText(buildTerminalProxyCmd(profile.ports.mixed));
+    toast(`已复制终端代理命令 (127.0.0.1:${profile.ports.mixed})`);
+  };
+
   const relayLabel = relayNow ?? (profile.relaySelected === 'auto' ? '自动选择最快' : profile.relaySelected);
   const activePresets = new Set(profile.airportPresets ?? []);
   const totalBypassDomains = resolveAirportDomains(profile.airportPresets, profile.airportDomains);
@@ -204,17 +233,22 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
   if ((profile.airportDomains?.length ?? 0) > 0) {
     selectedPresetLabels.push(`+${profile.airportDomains.length} 自定义`);
   }
-  const splitSummary = selectedPresetLabels.length ? selectedPresetLabels.join(' · ') : '暂未勾选（当前 100% 海外走独享出口）';
+  const splitSummary = selectedPresetLabels.length
+    ? `${selectedPresetLabels.join(' · ')}（共 ${totalBypassDomains.length} 条）`
+    : '未勾选分流项';
 
-  const togglePreset = (id: string) => {
+  const togglePreset = async (id: string) => {
     const next = activePresets.has(id)
       ? (profile.airportPresets ?? []).filter((x) => x !== id)
       : [...(profile.airportPresets ?? []), id];
-    update((p) => ({ ...p, airportPresets: next }));
-    if (running) setSplitDirty(true);
+    const nextProfile = { ...profile, airportPresets: next };
+    update(() => nextProfile);
+    if (running && mode === 'ai_split') {
+      await connectWith(nextProfile);
+    }
   };
 
-  const applySplitChanges = async () => {
+  const applyCustomSplit = async () => {
     const customList = Array.from(
       new Set(
         customAirportText
@@ -228,6 +262,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     setSplitDirty(false);
     if (running) {
       await connectWith(nextProfile);
+      toast('机场直出分流已更新并实时生效');
     } else {
       toast('分流配置已保存');
     }
@@ -270,7 +305,7 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
       map.set(domain.toLowerCase(), { domain, exitId: newPinnedTarget });
     }
     setNewPinnedDomain('');
-    await applyPinnedList(Array.from(map.values()), `已添加 ${items.length} 条强制走出口规则`);
+    await applyPinnedList(Array.from(map.values()), `已添加 ${items.length} 条白名单锁定规则`);
   };
 
   const changePinnedMatch = async (oldDomain: string, nextKind: DomainMatchKind) => {
@@ -304,469 +339,713 @@ export default function Dashboard({ go }: { go: (page: string) => void }) {
     await applyPinnedList(next, `已移除 ${domain}`);
   };
 
+  const displayExitIp =
+    mode === 'airport'
+      ? exit?.observed || '机场动态出网'
+      : exit?.observed || curExit?.expectedIp || curExit?.node.server || '未配置';
+
   return (
-    <div className="page">
+    <div className="space-y-4">
+      {/* System Alerts */}
+      {!running && !ready.ok && ready.target && (
+        <div className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-2.5 text-xs text-foreground flex items-center justify-between gap-3">
+          <span>
+            连接准备：当前模式下还需先 <b>{ready.label}</b>，完成后即可点击右上角「一键保护」启动隧道。
+          </span>
+          <Button variant="default" size="xs" onClick={() => go(ready.target!)}>
+            去{ready.label}
+          </Button>
+        </div>
+      )}
+
       {helperOutdated && (
-        <div className="alert warn row gap">
-          <span>系统服务版本较旧（v{info?.version} → v{info?.bundled_version}），请覆盖安装系统服务以启用最新规则与多出口热切支持。</span>
-          <span className="spacer" />
-          <button className="btn tiny primary" onClick={() => go('settings')}>去覆盖安装</button>
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-500 flex items-center justify-between gap-3">
+          <span>
+            系统守护服务版本较旧（v{info?.version} → v{info?.bundled_version}），覆盖安装后可启用最新自愈与分流特性。
+          </span>
+          <Button variant="default" size="xs" onClick={() => go('settings')}>
+            去覆盖安装
+          </Button>
         </div>
       )}
+
       {conflicts.length > 0 && (
-        <div className="alert warn">
-          检测到 <b>{conflicts.join('、')}</b> 正在运行。两个 VPN/TUN 同时开启会争抢路由和 DNS，导致泄漏或断网，请先关闭它们的连接再使用出口守护。
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-500 flex items-center gap-2.5">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>
+            检测到 <b>{conflicts.join('、')}</b> 正在运行。多个 VPN/TUN 同时开启会争抢路由与 DNS，请先关闭它们的连接。
+          </span>
         </div>
       )}
 
-      <section className={`hero hero-${phase}`}>
-        <div className="hero-shield">
-          <ShieldIcon phase={phase} />
+      {(phase === 'blocked' || phase === 'error') && (exit?.message || status?.last_error) && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-400 flex items-start gap-2.5">
+          <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+          <div className="space-y-1 flex-1 min-w-0">
+            <div className="font-semibold">
+              {phase === 'error' ? '内核异常退出（防泄漏保护持续生效）' : '零回落阻断保护已触发'}
+            </div>
+            <div className="text-rose-300/90 break-words">{exit?.message || status?.last_error}</div>
+          </div>
         </div>
-        <div className="hero-text">
-          <h1>{hero.title}</h1>
-          <p>{exit?.message || hero.sub}</p>
-          {status?.last_error && phase === 'error' && <pre className="hero-err">{status.last_error}</pre>}
-        </div>
-        <div className="hero-action">
-          {!helperOk ? (
-            <button className="btn primary big" onClick={() => go('settings')}>安装系统服务</button>
-          ) : !ready.ok ? (
-            <button className="btn primary big" onClick={() => go(ready.target ?? 'exit')}>
-              {ready.label}
-            </button>
-          ) : running ? (
-            <button className="btn danger big" disabled={busy} onClick={disconnect}>断开</button>
-          ) : (
-            <button className="btn primary big" disabled={busy} onClick={connect}>{busy ? '启动中…' : '一键连接'}</button>
-          )}
-        </div>
-      </section>
+      )}
 
-      <section className="mode-bar">
-        {MODES.map((m) => (
-          <button
-            key={m.id}
-            disabled={busy}
-            className={`mode-card ${mode === m.id ? 'active' : ''}`}
-            onClick={() => {
-              setSplitDirty(false);
-              setOverseasMode(m.id);
-            }}
-          >
-            <b>{m.title}</b>
-            <small>{m.desc}</small>
-          </button>
-        ))}
-      </section>
-
-      {mode === 'ai_split' && (
-        <section className="card">
-          <header>
-            选择走「机场直出」的服务
-            <small className="muted" style={{ fontWeight: 400 }}>
-              未勾选的所有海外网站（Claude、Google 账号、未知新站等）默认全部走独享出口 IP
-            </small>
-            <span className="spacer" />
-            <button
-              className="btn tiny"
-              onClick={() => setShowCustomAirport((v) => !v)}
-            >
-              {showCustomAirport ? '收起自定义' : `自定义域名${profile.airportDomains?.length ? ` (${profile.airportDomains.length})` : ''}`}
-            </button>
-            {(splitDirty || showCustomAirport) && (
-              <button className="btn tiny primary" disabled={busy} onClick={applySplitChanges}>
-                {running ? '保存并应用' : '保存分流'}
+      {/* ---- ROW 1: shadcn-admin 4-Column KPI Metric Cards ---- */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <Card className="p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{mode === 'airport' ? '当前机场出网 IP' : '锁定独享出口 IP'}</span>
+            {phase === 'ok' ? (
+              <Badge variant="success">{mode === 'airport' ? '已连通' : '已锁定'}</Badge>
+            ) : phase === 'blocked' || phase === 'error' ? (
+              <Badge variant="destructive">已阻断</Badge>
+            ) : phase === 'checking' ? (
+              <Badge variant="warning">核验中</Badge>
+            ) : (
+              <Badge variant="secondary">未连接</Badge>
+            )}
+          </div>
+          <div className="text-lg font-bold font-mono tabular-nums truncate">{displayExitIp}</div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span className="truncate">
+              {mode === 'airport' ? '直连机场（不锁定 IP）' : curExit?.name || '点击添加独享出口'}
+            </span>
+            {mode !== 'airport' && running && exit?.observed && (
+              <button
+                type="button"
+                onClick={pinCurrentIp}
+                className="text-primary hover:underline cursor-pointer shrink-0 ml-1"
+              >
+                重锁此 IP
               </button>
             )}
-          </header>
-          <div className="preset-grid">
-            {AIRPORT_PRESETS.map((p) => {
-              const on = activePresets.has(p.id);
+          </div>
+        </Card>
+
+        <Card className="p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>前置跳板与中转</span>
+            <Zap className="h-3.5 w-3.5 text-blue-500" />
+          </div>
+          <div className="text-base font-bold truncate">
+            {!usesRelay ? '直连落地（无跳板）' : nodes.length === 0 ? '未导入订阅' : relayLabel}
+          </div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{usesRelay ? `共 ${nodes.length} 个可用跳板` : `协议 ${curExit?.node.protocol ?? '-'}`}</span>
+            {usesRelay && nodes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setRelayDialogOpen(true)}
+                className="text-primary hover:underline cursor-pointer"
+              >
+                切换 / 测速
+              </button>
+            )}
+          </div>
+        </Card>
+
+        <Card className="p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>系统防泄漏与 DNS</span>
+            <Lock className="h-3.5 w-3.5 text-primary" />
+          </div>
+          <div className="text-base font-bold">
+            {profile.dnsMode === 'fakeip' ? 'Fake-IP 极速模式' : '真实远端 DoH'}
+          </div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              pf 断网保护：{status?.kill_switch_active ? '已生效' : status?.kill_switch ? '已开启' : '未开启'}
+            </span>
+            <button
+              type="button"
+              onClick={() => go('diagnostics')}
+              className="text-primary hover:underline cursor-pointer"
+            >
+              一键体检 ›
+            </button>
+          </div>
+        </Card>
+
+        <Card className="p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>实时速率与连接</span>
+            <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+          </div>
+          <div className="flex items-baseline gap-3 font-mono tabular-nums">
+            <span className="text-lg font-bold text-primary">↓ {running ? `${formatBytes(rate?.down ?? 0)}/s` : '-'}</span>
+            <span className="text-sm font-semibold text-blue-500">↑ {running ? `${formatBytes(rate?.up ?? 0)}/s` : '-'}</span>
+          </div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground font-mono">
+            <span className="truncate">
+              累计 ↓{formatBytes(traffic?.down)} ↑{formatBytes(traffic?.up)} · {traffic?.conns ?? 0} 连接
+            </span>
+            <button
+              type="button"
+              onClick={() => go('connections')}
+              className="text-primary hover:underline cursor-pointer font-sans"
+            >
+              连接明细 ›
+            </button>
+          </div>
+        </Card>
+      </div>
+
+      {/* ---- ROW 2: SVG AnimatedBeam Live Multi-Branch Topology Canvas ---- */}
+      <LiveTopologyBeam
+        running={running}
+        phase={phase}
+        mode={mode}
+        usesRelay={usesRelay}
+        relayLabel={nodes.length === 0 ? '点击添加机场订阅' : relayLabel}
+        relayDelayMs={exit?.relay_delay_ms}
+        exitName={curExit?.name ?? '独享出口'}
+        exitIp={displayExitIp}
+        exitProto={curExit?.node.protocol}
+        fault={exit?.fault}
+        pinnedCount={pinnedList.length}
+        firstPinnedDomain={pinnedList[0]?.domain}
+        splitActiveCount={selectedPresetLabels.length}
+        splitSummary={splitSummary}
+        onClickRelay={() => (nodes.length > 0 ? setRelayDialogOpen(true) : go('nodes'))}
+        onClickExit={() => go('exit')}
+        onClickPinned={() => setPinnedDialogOpen(true)}
+        onClickSplit={() => {
+          if (mode !== 'ai_split') void setOverseasMode('ai_split');
+        }}
+      />
+
+      {/* ---- ROW 3: Widescreen 7:5 Control Matrix ---- */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left 7 Cols: Mode/Exit Quick Switch + Conditional Split Bypass Matrix */}
+        <div className="lg:col-span-7 flex flex-col gap-4">
+          {mode === 'ai_split' && (
+            <Card>
+              <CardHeader>
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <span>按需走「机场直出」的大流量服务</span>
+                    <Badge variant="info">蓝色流光支路</Badge>
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    未点亮的所有海外服务（Claude、ChatGPT、Google 账号、未知新站）默认全部锁死独享出口 IP
+                  </p>
+                </div>
+                <Button variant="outline" size="xs" onClick={() => setShowCustomAirport((v) => !v)}>
+                  {showCustomAirport
+                    ? '收起自定义'
+                    : `自定义域名${profile.airportDomains?.length ? ` (${profile.airportDomains.length})` : ''}`}
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {AIRPORT_PRESETS.map((p) => {
+                    const on = activePresets.has(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => togglePreset(p.id)}
+                        className={cn(
+                          'rounded-lg border p-2.5 text-left transition-all cursor-pointer flex items-start gap-2.5',
+                          on
+                            ? 'border-primary/60 bg-primary/8 text-foreground'
+                            : 'border-border bg-background hover:bg-accent/50 text-muted-foreground',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'mt-0.5 h-4 w-4 rounded flex items-center justify-center border shrink-0',
+                            on ? 'bg-primary border-primary text-primary-foreground' : 'border-input',
+                          )}
+                        >
+                          {on && <Check className="h-3 w-3 stroke-[2.5]" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-foreground truncate">{p.label}</div>
+                          <div className="text-[11px] text-muted-foreground leading-snug mt-0.5 line-clamp-1">
+                            {p.hint}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {showCustomAirport && (
+                  <div className="space-y-2 pt-2 border-t border-border">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">
+                        每行一个（支持 <code>mega.nz</code> 含子域、<code>=exact.com</code> 精确、<code>*speedtest*</code> 模糊）：
+                      </span>
+                      {splitDirty && (
+                        <Button variant="default" size="xs" disabled={busy} onClick={applyCustomSplit}>
+                          {running ? '保存并实时生效' : '保存'}
+                        </Button>
+                      )}
+                    </div>
+                    <Textarea
+                      rows={3}
+                      className="font-mono text-xs"
+                      placeholder={'youtube.com\n*speedtest*'}
+                      value={customAirportText}
+                      onChange={(e) => {
+                        setCustomAirportText(e.target.value);
+                        setSplitDirty(true);
+                      }}
+                    />
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Dedicated Exits Quick Switch List (stretches to match the right column height) */}
+          <Card className="flex-1 flex flex-col">
+            <CardHeader>
+              <div>
+                <CardTitle>独享出口快速切换</CardTitle>
+                <p className="text-xs text-muted-foreground mt-1">
+                  每条出口独立记忆锁定 IP，仅手动点选时断流重验，掉线绝不自动乱跳
+                </p>
+              </div>
+              <Button variant="outline" size="xs" onClick={() => go('exit')}>
+                <Plus className="h-3.5 w-3.5" />
+                管理 / 新增
+              </Button>
+            </CardHeader>
+            <CardContent className="flex-1 flex flex-col gap-3">
+              {profile.exits.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border p-5 text-center space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    尚未添加独享出口（若仅需使用机场节点，可在右上角切换为「直连机场」模式）。
+                  </p>
+                  <Button variant="default" size="sm" onClick={() => go('exit')}>
+                    <Plus className="h-3.5 w-3.5" />
+                    添加第一条独享出口
+                  </Button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {profile.exits.map((item) => {
+                    const active = curExit?.id === item.id && mode !== 'airport';
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          await selectExit(item.id);
+                          if (mode === 'airport') await setOverseasMode('exit');
+                        }}
+                        className={cn(
+                          'rounded-lg border p-3 text-left transition-all cursor-pointer flex items-center justify-between gap-2',
+                          active
+                            ? 'border-primary bg-primary/8 shadow-2xs'
+                            : 'border-border bg-background hover:bg-accent/50',
+                        )}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'h-2 w-2 rounded-full shrink-0',
+                                active ? 'bg-primary' : 'bg-muted-foreground/40',
+                              )}
+                            />
+                            <span className="text-xs font-semibold truncate">{item.name}</span>
+                          </div>
+                          <div className="font-mono text-[11.5px] text-muted-foreground truncate pl-3.5">
+                            {item.expectedIp || item.node.server}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <Badge variant={active ? 'success' : 'secondary'}>{item.node.protocol}</Badge>
+                          <span className="text-[10.5px] text-muted-foreground">
+                            {item.relayMode === 'airport' ? '经跳板' : '直连'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Live exit health strip: fills remaining height with useful telemetry instead of blank space */}
+              {profile.exits.length > 0 && (
+                <div className="mt-auto pt-3 border-t border-border space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-foreground">出口实时体征</span>
+                    <span className="text-muted-foreground">
+                      {mode === 'airport'
+                        ? '直连机场模式 · 不校验独享 IP'
+                        : running
+                          ? `每 ${profile.checkInterval}s 自动校验落地 IP`
+                          : '连接后开始校验'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      {
+                        k: '锁定 IP',
+                        v: mode === 'airport' ? '-' : curExit?.expectedIp || exit?.expected || '首次连接自动锁定',
+                        mono: true,
+                      },
+                      {
+                        k: '实际落地',
+                        v: running ? exit?.observed || '探测中…' : '-',
+                        mono: true,
+                        tone:
+                          running && exit?.observed
+                            ? exit.state === 'ok'
+                              ? 'text-primary'
+                              : exit.state === 'mismatch'
+                                ? 'text-rose-400'
+                                : ''
+                            : '',
+                      },
+                      {
+                        k: '跳板延迟',
+                        v: !usesRelay ? '直连' : exit?.relay_delay_ms ? `${exit.relay_delay_ms} ms` : '-',
+                        mono: true,
+                      },
+                      {
+                        k: '上次校验',
+                        v: exit?.last_check
+                          ? new Date(
+                              exit.last_check > 1e12 ? exit.last_check : exit.last_check * 1000,
+                            ).toLocaleTimeString('zh-CN', { hour12: false })
+                          : '-',
+                        mono: true,
+                      },
+                    ].map((s) => (
+                      <div key={s.k} className="rounded-lg border border-border bg-background px-2.5 py-2 min-w-0">
+                        <div className="text-[11px] text-muted-foreground">{s.k}</div>
+                        <div
+                          className={cn(
+                            'text-xs font-semibold truncate mt-0.5',
+                            s.mono && 'font-mono tabular-nums',
+                            (s as { tone?: string }).tone,
+                          )}
+                          title={String(s.v)}
+                        >
+                          {s.v}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                    <span className="truncate">
+                      {mode === 'exit'
+                        ? '当前：全部海外流量锁死选中出口，出口异常即阻断、绝不回落共享 IP'
+                        : mode === 'ai_split'
+                          ? '当前：默认海外走独享，仅勾选的大流量服务走机场'
+                          : '当前：全部海外走机场，点选任一出口即可切回独享模式'}
+                    </span>
+                    {mode !== 'airport' && running && exit?.observed && exit.observed !== curExit?.expectedIp && (
+                      <button
+                        type="button"
+                        onClick={pinCurrentIp}
+                        className="text-primary hover:underline cursor-pointer shrink-0"
+                      >
+                        重锁此 IP
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Right 5 Cols: Security Switches + Pinned Whitelist Rules */}
+        <div className="lg:col-span-5 flex flex-col gap-4">
+          <Card className="divide-y divide-border overflow-hidden">
+            <div className="px-4 py-3 flex items-center justify-between">
+              <span className="text-[13.5px] font-semibold flex items-center gap-2">
+                <Shield className="h-4 w-4 text-primary" />
+                <span>系统级防线状态</span>
+              </span>
+              <Button variant="ghost" size="xs" onClick={copyEnv}>
+                <Copy className="h-3 w-3" />
+                复制终端代理
+              </Button>
+            </div>
+
+            <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-medium">macOS pf 防火墙断网保护 (Kill Switch)</div>
+                <div className="text-[11.5px] text-muted-foreground">
+                  内核退出、断开或重启电脑后，封死所有绕过隧道的直连出网
+                </div>
+              </div>
+              <Switch checked={!!status?.kill_switch} disabled={!helperOk} onChange={setKillSwitch} />
+            </div>
+
+            <div className="px-4 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">系统 DNS 与国内加速</span>
+              <span className="font-medium text-primary">
+                {status?.dns_override
+                  ? profile.dnsMode === 'fakeip'
+                    ? '已接管 · Fake-IP + DNSPod'
+                    : '已接管 · 真实 DoH + DNSPod'
+                  : '待机中'}
+              </span>
+            </div>
+
+            <div className="px-4 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">公网 IPv6 / 海外 QUIC</span>
+              <span className="font-medium">
+                {running ? (mode === 'airport' ? 'IPv6 已封堵 · QUIC 随节点' : '已全局封堵防泄漏') : '-'}
+              </span>
+            </div>
+          </Card>
+
+          {/* Pinned Whitelist Domains Card */}
+          <Card className="flex-1">
+            <CardHeader>
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Link2 className="h-4 w-4 text-purple-400" />
+                  <span>白名单域名强制锁出口</span>
+                  {pinnedList.length > 0 && <Badge variant="violet">{pinnedList.length}</Badge>}
+                </CardTitle>
+                <p className="text-xs text-muted-foreground mt-1">
+                  支持 <code>=api.weixin.qq.com</code> 精确锁定固定出口，不影响微信图片国内直连
+                </p>
+              </div>
+              <Button variant="outline" size="xs" onClick={() => setPinnedDialogOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                管理
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {pinnedList.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setPinnedDialogOpen(true)}
+                  className="w-full rounded-lg border border-dashed border-border py-3 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground cursor-pointer"
+                >
+                  + 添加需要强制走固定独享出口的白名单域名…
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  {pinnedList.slice(0, 4).map((item) => {
+                    const desc = describeDomainRule(item.domain);
+                    const targetExit = profile.exits.find((e) => e.id === item.exitId);
+                    return (
+                      <div
+                        key={item.domain}
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-1.5">
+                          <code className="font-mono font-semibold truncate">{desc.display}</code>
+                          <Badge variant={desc.kind === 'exact' ? 'violet' : 'secondary'}>
+                            {desc.label}
+                          </Badge>
+                        </div>
+                        <span className="text-muted-foreground truncate shrink-0 max-w-[130px]">
+                          {targetExit ? `固定: ${targetExit.name}` : '跟随主出口'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {pinnedList.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setPinnedDialogOpen(true)}
+                      className="text-xs text-primary hover:underline cursor-pointer"
+                    >
+                      查看全部 {pinnedList.length} 条白名单规则 ›
+                    </button>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* ---- DIALOG 1: Airport Relay Quick Selector & Speedtest ---- */}
+      <Dialog
+        open={relayDialogOpen}
+        onClose={() => setRelayDialogOpen(false)}
+        title={mode === 'airport' ? '选择机场出口节点' : '选择前置机场跳板'}
+        description="默认自动选择延迟最低的可用节点；手动固定单个节点也可秒级热切换。"
+        maxWidth="max-w-xl"
+      >
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-muted-foreground">共 {nodes.length} 个已导入节点</span>
+            <Button variant="secondary" size="xs" disabled={!running || testingDelays} onClick={testDelays}>
+              <Gauge className="h-3.5 w-3.5" />
+              {testingDelays ? '并发测速中…' : '并发测速'}
+            </Button>
+          </div>
+          <div className="max-h-80 overflow-y-auto space-y-1 pr-1">
+            <button
+              type="button"
+              onClick={() => selectRelay('auto')}
+              className={cn(
+                'w-full rounded-lg border px-3 py-2 text-left text-xs flex items-center justify-between cursor-pointer',
+                profile.relaySelected === 'auto'
+                  ? 'border-primary bg-primary/10 font-semibold'
+                  : 'border-border bg-background hover:bg-accent/50',
+              )}
+            >
+              <span>自动选择（实时最低延迟容灾）</span>
+              <Badge variant="success">推荐</Badge>
+            </button>
+            {nodes.map((n) => {
+              const d = delays[n.name];
+              const active = profile.relaySelected === n.name;
               return (
                 <button
-                  key={p.id}
+                  key={n.name}
                   type="button"
-                  title={p.hint}
-                  className={`preset-chip ${on ? 'on' : ''}`}
-                  onClick={() => togglePreset(p.id)}
+                  onClick={() => selectRelay(n.name)}
+                  className={cn(
+                    'w-full rounded-lg border px-3 py-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer',
+                    active
+                      ? 'border-primary bg-primary/10 font-semibold'
+                      : 'border-border bg-background hover:bg-accent/50',
+                  )}
                 >
-                  <span className="preset-check">{on ? '✓' : ''}</span>
-                  <div>
-                    <b>{p.label}</b>
-                    <small>{p.hint}</small>
-                  </div>
+                  <span className="truncate">{n.name}</span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <Badge variant="secondary">{n.protocol}</Badge>
+                    {d !== undefined && (
+                      <span
+                        className={cn(
+                          'font-mono text-xs tabular-nums',
+                          d < 0 ? 'text-rose-500' : d < 260 ? 'text-emerald-500' : 'text-amber-500',
+                        )}
+                      >
+                        {d < 0 ? '超时' : `${d}ms`}
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}
           </div>
-          {showCustomAirport && (
-            <div>
-              <small className="muted">自定义走机场直出规则（每行一个：<code>mega.nz</code> 含子域名、<code>=foo.com</code> 精确、<code>*speedtest*</code> 模糊）：</small>
-              <textarea
-                className="input mono"
-                style={{ marginTop: 6 }}
-                rows={3}
-                placeholder={'youtube.com\n*speedtest*'}
-                value={customAirportText}
-                onChange={(e) => {
-                  setCustomAirportText(e.target.value);
-                  setSplitDirty(true);
-                }}
-              />
-            </div>
-          )}
-        </section>
-      )}
-
-      <section className="chain card">
-        <div className="chain-node">
-          <span className="chain-dot" />
-          <b>本机</b>
-          <small>TUN 全局接管</small>
         </div>
-        <div className="chain-split">
-          <div className="chain-branch direct">
-            <span className="chain-line" />
-            <div className="chain-tag">
-              国内域名 / IP → 直连
-              {pinnedList.length > 0 && (
-                <span style={{ color: 'var(--accent)', marginLeft: 8 }}>
-                  （{pinnedList.length} 个指定域名除外 → 走独享出口）
-                </span>
-              )}
-            </div>
-          </div>
+      </Dialog>
 
-          {mode === 'airport' ? (
-            <div className="chain-branch overseas">
-              <span className={`chain-line ${phase === 'ok' ? 'flow' : ''}`} />
-              <div className="chain-hops">
-                <div className="chain-node">
-                  <span className={`chain-dot exit ${phase}`} />
-                  <b>机场直出</b>
-                  <small>{relayLabel}</small>
-                </div>
-                <div className="chain-node">
-                  <span className="chain-dot" />
-                  <b>全部海外服务</b>
-                  <small className="mono">{exit?.observed ?? '不经独享出口'}</small>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="chain-branch overseas">
-                <span className={`chain-line ${phase === 'ok' ? 'flow' : ''}`} />
-                <div className="chain-hops">
-                  {curExit?.relayMode !== 'none' && (
-                    <div className="chain-node">
-                      <span className="chain-dot relay" />
-                      <b>机场中转</b>
-                      <small>{relayLabel}</small>
-                    </div>
-                  )}
-                  <div className="chain-node">
-                    <span className={`chain-dot exit ${phase}`} />
-                    <b>{curExit?.name ?? '独享出口'}</b>
-                    <small className="mono">{exit?.observed ?? curExit?.expectedIp ?? '-'}</small>
-                  </div>
-                  <div className="chain-node">
-                    <span className="chain-dot" />
-                    <b>{mode === 'ai_split' ? '默认全部海外' : '全部海外服务'}</b>
-                    <small>Claude · ChatGPT · Google …</small>
-                  </div>
-                </div>
-              </div>
-              {mode === 'ai_split' && (
-                <div className="chain-branch overseas">
-                  <span className={`chain-line ${running && totalBypassDomains.length > 0 ? 'flow' : ''}`} />
-                  <div className="chain-hops">
-                    <div className="chain-node">
-                      <span className="chain-dot relay" />
-                      <b>机场直出</b>
-                      <small>{relayLabel}</small>
-                    </div>
-                    <div className="chain-node">
-                      <span className="chain-dot" />
-                      <b>已选分流服务</b>
-                      <small title={splitSummary}>{splitSummary}</small>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </section>
-
-      <section className="card">
-        <header>
-          指定域名强制走独享出口
-          <small className="muted" style={{ fontWeight: 400 }}>
-            支持国内域名（如公众号接口 api.weixin.qq.com），可跟随当前出口或永久锁定到某一条出口 IP
-          </small>
-          <span className="spacer" />
-          {pinnedList.length > 0 && <span className="badge">{pinnedList.length} 条规则</span>}
-          <button className="btn tiny" onClick={() => setShowPinnedAdder((v) => !v)}>
-            {showPinnedAdder || pinnedList.length > 0 ? (showPinnedAdder ? '收起添加栏' : '+ 添加域名') : '+ 添加域名'}
-          </button>
-        </header>
-
-        {pinnedList.length > 0 && (
-          <div className="pinned-list">
-            {pinnedList.map((item) => {
-              const missingTarget =
-                item.exitId !== 'active' && !profile.exits.some((e) => e.id === item.exitId);
-              const desc = describeDomainRule(item.domain);
-              return (
-                <div className="pinned-row" key={item.domain}>
-                  <code className="pinned-domain">{desc.display}</code>
-                  <select
-                    className="input tiny-select"
-                    style={{ width: 132, flex: 'none' }}
-                    disabled={busy}
-                    value={desc.kind}
-                    title="域名匹配范围"
-                    onChange={(e) => changePinnedMatch(item.domain, e.target.value as DomainMatchKind)}
-                  >
-                    <option value="suffix">含子域名</option>
-                    <option value="exact">仅精确域名</option>
-                    <option value="keyword">关键词模糊</option>
-                    {desc.kind === 'regex' && <option value="regex" disabled>通配符模糊</option>}
-                  </select>
-                  <span className="muted small">→</span>
-                  <select
-                    className="input tiny-select"
-                    disabled={busy}
-                    value={missingTarget ? 'active' : item.exitId}
-                    onChange={(e) => changePinnedTarget(item.domain, e.target.value)}
-                  >
-                    <option value="active">跟随当前选中的独享出口</option>
-                    {profile.exits.map((ex) => (
-                      <option key={ex.id} value={ex.id}>
-                        固定走：{ex.name} ({ex.expectedIp || ex.node.server})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="btn tiny ghost"
-                    disabled={busy}
-                    title="移除该域名"
-                    onClick={() => removePinnedDomain(item.domain)}
-                  >
-                    删除
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {(showPinnedAdder || pinnedList.length === 0) && (
-          <div className="row gap">
-            <select
-              className="input"
-              style={{ width: 138, flexShrink: 0 }}
+      {/* ---- DIALOG 2: Pinned Whitelist Domain Rules Manager ---- */}
+      <Dialog
+        open={pinnedDialogOpen}
+        onClose={() => setPinnedDialogOpen(false)}
+        title="指定域名强制走独享出口"
+        description="优先级高于国内外常规分流。选「仅精确域名」只锁定该主机本身（如 api.weixin.qq.com），绝不拖慢同级微信图片域名。"
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            <Select
               value={newPinnedMatch}
               onChange={(e) => setNewPinnedMatch(e.target.value as 'suffix' | 'exact' | 'keyword')}
+              className="w-32 shrink-0"
             >
-              <option value="suffix">含子域名</option>
-              <option value="exact">仅精确域名</option>
-              <option value="keyword">关键词模糊</option>
-            </select>
-            <input
-              className="input mono"
+              <option value="exact">仅精确域名 (=)</option>
+              <option value="suffix">含所有子域名</option>
+              <option value="keyword">关键词模糊 (*)</option>
+            </Select>
+            <Input
+              className="font-mono flex-1"
               placeholder={
                 newPinnedMatch === 'exact'
-                  ? '输入精确域名，如 api.weixin.qq.com（不影响 mp.weixin.qq.com）'
-                  : newPinnedMatch === 'keyword'
-                    ? '输入模糊关键词或通配符，如 openai 或 img-*.example.com'
-                    : '输入域名（含所有子域名），也可直接写 =精确域名 或 *模糊词*'
+                  ? '如 api.weixin.qq.com（不影响 mp.weixin.qq.com）'
+                  : '输入域名，回车立即添加'
               }
               value={newPinnedDomain}
               onChange={(e) => setNewPinnedDomain(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') addPinnedDomains();
+                if (e.key === 'Enter') void addPinnedDomains();
               }}
             />
-            <select
-              className="input"
-              style={{ width: 240, flexShrink: 0 }}
+            <Select
               value={newPinnedTarget}
               onChange={(e) => setNewPinnedTarget(e.target.value)}
+              className="w-48 shrink-0"
             >
-              <option value="active">跟随当前选中的独享出口</option>
+              <option value="active">跟随当前主出口</option>
               {profile.exits.map((ex) => (
                 <option key={ex.id} value={ex.id}>
-                  固定走：{ex.name} ({ex.expectedIp || ex.node.server})
+                  固定: {ex.name}
                 </option>
               ))}
-            </select>
-            <button
-              className="btn primary"
-              style={{ flexShrink: 0 }}
+            </Select>
+            <Button
+              variant="default"
               disabled={busy || profile.exits.length === 0}
               onClick={addPinnedDomains}
             >
               {running ? '添加并生效' : '添加'}
-            </button>
+            </Button>
           </div>
-        )}
-      </section>
 
-      <div className="grid3">
-        <section className="card">
-          <header>
-            {mode === 'airport' ? '当前出网 IP' : '出口锁定'}
-            <span className="spacer" />
-            {mode !== 'airport' && curExit && <span className="badge">{curExit.name}</span>}
-          </header>
-          {mode === 'airport' ? (
-            <>
-              <div className="kv"><span>模式</span><b>直连机场（不锁定固定 IP）</b></div>
-              <div className="kv"><span>当前机场 IP</span><b className="mono">{exit?.observed || '-'}</b></div>
-              <div className="kv"><span>上次检测</span><b>{exit?.last_check ? new Date(exit.last_check * 1000).toLocaleTimeString() : '-'}</b></div>
-            </>
+          {pinnedList.length === 0 ? (
+            <div className="py-6 text-center text-xs text-muted-foreground">
+              暂无锁定域名规则
+            </div>
           ) : (
-            <>
-              <div className="kv"><span>锁定 IP</span><b className="mono">{exit?.expected || curExit?.expectedIp || '首次连接自动锁定'}</b></div>
-              <div className="kv"><span>实际出口</span><b className={`mono ${exit?.state === 'mismatch' ? 'bad' : ''}`}>{exit?.observed || '-'}</b></div>
-              <div className="kv"><span>上次校验</span><b>{exit?.last_check ? new Date(exit.last_check * 1000).toLocaleTimeString() : '-'}</b></div>
-              <div className="row gap">
-                <button className="btn small" disabled={!running || !exit?.observed} onClick={pin}>锁定当前 IP</button>
-              </div>
-            </>
-          )}
-        </section>
-
-        <section className="card">
-          <header>断网保护</header>
-          <p className="muted">防火墙级 Kill Switch：内核崩溃、断开或重启电脑后，普通应用都无法绕过隧道直连外网。</p>
-          <label className="switch-row">
-            <span>{status?.kill_switch_active ? '已生效' : status?.kill_switch ? '已开启（未加载）' : '未开启'}</span>
-            <Toggle checked={!!status?.kill_switch} disabled={!helperOk} onChange={setKillSwitch} />
-          </label>
-        </section>
-
-        <section className="card">
-          <header>防泄漏</header>
-          <div className="kv">
-            <span>系统 DNS</span>
-            <b className={status?.dns_override ? 'good' : ''}>
-              {status?.dns_override ? (profile.dnsMode === 'fakeip' ? '已接管 · Fake-IP' : '已接管 · 真实 DoH') : '未接管'}
-            </b>
-          </div>
-          <div className="kv"><span>IPv6</span><b className={running ? 'good' : ''}>{running ? '隧道接管' : '-'}</b></div>
-          <div className="kv">
-            <span>QUIC</span>
-            <b className={running ? 'good' : ''}>
-              {!running ? '-' : mode === 'airport' ? '按机场节点' : '独享出口已禁用'}
-            </b>
-          </div>
-          <button className="btn small" onClick={() => go('diagnostics')}>一键体检</button>
-        </section>
-      </div>
-
-      <div className="grid2">
-        <section className="card">
-          <header>
-            独享出口选择
-            <span className="spacer" />
-            <button className="btn tiny" onClick={() => go('exit')}>管理 / 添加</button>
-          </header>
-          {profile.exits.length === 0 ? (
-            <p className="muted">
-              尚未添加独享出口。<a onClick={() => go('exit')}>去添加独享出口</a>（或使用上方「直连机场」模式）
-            </p>
-          ) : (
-            <div className="relay-list">
-              {profile.exits.map((item) => (
-                <RelayItem
-                  key={item.id}
-                  name={item.id}
-                  label={`${item.name} (${item.expectedIp || item.node.server})`}
-                  proto={item.node.protocol}
-                  active={curExit?.id === item.id && mode !== 'airport'}
-                  onClick={async () => {
-                    await selectExit(item.id);
-                    if (mode === 'airport') await setOverseasMode('exit');
-                  }}
-                />
-              ))}
+            <div className="max-h-72 overflow-y-auto divide-y divide-border rounded-lg border border-border">
+              {pinnedList.map((item) => {
+                const desc = describeDomainRule(item.domain);
+                const missingTarget =
+                  item.exitId !== 'active' && !profile.exits.some((e) => e.id === item.exitId);
+                return (
+                  <div
+                    key={item.domain}
+                    className="px-3 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs bg-background"
+                  >
+                    <code className="font-mono font-semibold flex-1 min-w-[140px] truncate">
+                      {desc.display}
+                    </code>
+                    <Select
+                      value={desc.kind}
+                      disabled={busy}
+                      onChange={(e) => changePinnedMatch(item.domain, e.target.value as DomainMatchKind)}
+                      className="h-7 text-xs w-32"
+                    >
+                      <option value="exact">仅精确域名</option>
+                      <option value="suffix">含子域名</option>
+                      <option value="keyword">关键词模糊</option>
+                      {desc.kind === 'regex' && (
+                        <option value="regex" disabled>
+                          通配符模糊
+                        </option>
+                      )}
+                    </Select>
+                    <Select
+                      value={missingTarget ? 'active' : item.exitId}
+                      disabled={busy}
+                      onChange={(e) => changePinnedTarget(item.domain, e.target.value)}
+                      className="h-7 text-xs w-44"
+                    >
+                      <option value="active">跟随当前主出口</option>
+                      {profile.exits.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          固定: {ex.name} ({ex.expectedIp || ex.node.server})
+                        </option>
+                      ))}
+                    </Select>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={busy}
+                      onClick={() => removePinnedDomain(item.domain)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           )}
-          <small className="muted">
-            {mode === 'airport'
-              ? '当前为「直连机场」模式；点击任一独享出口可立即切回独享出口模式'
-              : '仅在手动点选时切换出口并重新校验 IP，绝不自动跳 IP'}
-          </small>
-        </section>
-
-        <section className="card">
-          <header>
-            {mode === 'airport' ? '机场出口节点' : '机场中转节点'}
-            <span className="spacer" />
-            {usesRelay && nodes.length > 0 && <button className="btn tiny" onClick={testDelays}>测速</button>}
-          </header>
-          {!usesRelay ? (
-            <p className="muted">当前独享出口设为「直连出口」，不使用机场中转。</p>
-          ) : nodes.length === 0 ? (
-            <p className="muted">还没有机场节点。<a onClick={() => go('nodes')}>去添加订阅</a></p>
-          ) : (
-            <div className="relay-list">
-              <RelayItem name="auto" label="自动选择（延迟最低）" active={profile.relaySelected === 'auto'} onClick={() => selectRelay('auto')} />
-              {nodes.map((n) => (
-                <RelayItem key={n.name} name={n.name} label={n.name} proto={n.protocol} delay={delays[n.name]} active={profile.relaySelected === n.name} onClick={() => selectRelay(n.name)} />
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      <section className="card">
-        <div className="row gap" style={{ flexWrap: 'wrap' }}>
-          <b style={{ marginRight: 8 }}>实时流量</b>
-          <span className="muted">上传 <b style={{ color: 'var(--text)' }}>{formatBytes(traffic?.up)}</b></span>
-          <span className="muted">· 下载 <b style={{ color: 'var(--text)' }}>{formatBytes(traffic?.down)}</b></span>
-          <span className="muted">· 活动连接 <b style={{ color: 'var(--text)' }}>{traffic?.conns ?? '-'}</b></span>
-          <span className="spacer" />
-          <span className="muted small">
-            终端工具（如 Claude Code）已被 TUN 自动接管；显式代理 <code>127.0.0.1:{profile.ports.mixed}</code>
-          </span>
         </div>
-      </section>
+      </Dialog>
     </div>
-  );
-}
-
-function RelayItem(props: { name: string; label: string; proto?: string; delay?: number; active: boolean; onClick: () => void }) {
-  const d = props.delay;
-  return (
-    <button className={`relay-item ${props.active ? 'active' : ''}`} onClick={props.onClick}>
-      <span className="relay-name">{props.label}</span>
-      {props.proto && <span className="badge">{props.proto}</span>}
-      {d !== undefined && <span className={`delay ${d < 0 ? 'bad' : d < 300 ? 'good' : 'warn'}`}>{d < 0 ? '超时' : `${d}ms`}</span>}
-    </button>
-  );
-}
-
-export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
-  return (
-    <button type="button" className={`toggle ${checked ? 'on' : ''}`} disabled={disabled} onClick={() => onChange(!checked)}>
-      <span />
-    </button>
-  );
-}
-
-function ShieldIcon({ phase }: { phase: Phase }) {
-  return (
-    <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden>
-      <path d="M32 4 8 13v17c0 15 10 25.5 24 30 14-4.5 24-15 24-30V13L32 4Z" className="shield-body" />
-      {phase === 'ok' && <path d="m21 32 8 8 15-16" className="shield-mark" />}
-      {phase === 'blocked' && <path d="M24 24l16 16M40 24 24 40" className="shield-mark" />}
-      {(phase === 'off' || phase === 'error') && <circle cx="32" cy="32" r="6" className="shield-dot" />}
-      {phase === 'checking' && <circle cx="32" cy="32" r="9" className="shield-spin" />}
-    </svg>
   );
 }

@@ -48,6 +48,9 @@ export interface PinnedDomain {
   exitId: 'active' | string;
 }
 
+export type UiThemeMode = 'dark' | 'light' | 'system';
+export type UiThemePreset = 'emerald' | 'linear' | 'claude';
+
 export interface Profile {
   version: 2;
   subscriptions: Subscription[];
@@ -71,6 +74,18 @@ export interface Profile {
   remoteDns: 'cloudflare' | 'google' | 'quad9';
   dnsMode: DnsMode;
   checkInterval: number;
+  /** Auto-refresh interval in hours for airport URL subscriptions (`0` = disabled). */
+  subAutoUpdateHours: number;
+  /** Send macOS Notification Center alerts when exit is blocked / IP drifts. */
+  notifyOnBlock: boolean;
+  /** Light / Dark / Follow macOS appearance. */
+  uiTheme: UiThemeMode;
+  /** TweakCN color palette preset. */
+  uiPreset: UiThemePreset;
+  /** Collapsible AppSidebar state (⌘B). */
+  sidebarCollapsed: boolean;
+  /** Menu-bar-only mode (hide Dock icon on macOS). */
+  hideDockIcon: boolean;
   onboarded: boolean;
 }
 
@@ -104,6 +119,12 @@ export function defaultProfile(): Profile {
     remoteDns: 'cloudflare',
     dnsMode: 'realip',
     checkInterval: 30,
+    subAutoUpdateHours: 24,
+    notifyOnBlock: true,
+    uiTheme: 'dark',
+    uiPreset: 'emerald',
+    sidebarCollapsed: false,
+    hideDockIcon: false,
     onboarded: false,
   };
 }
@@ -176,6 +197,21 @@ export function parseProfile(raw: string | null): Profile {
       exitDomains: pinnedDomains.map((x) => x.domain),
       airportPresets: Array.isArray(p.airportPresets) ? p.airportPresets : [],
       airportDomains,
+      subAutoUpdateHours:
+        typeof p.subAutoUpdateHours === 'number' && Number.isFinite(p.subAutoUpdateHours)
+          ? Math.max(0, p.subAutoUpdateHours)
+          : 24,
+      notifyOnBlock: typeof p.notifyOnBlock === 'boolean' ? p.notifyOnBlock : true,
+      uiTheme:
+        p.uiTheme === 'light' || p.uiTheme === 'system' || p.uiTheme === 'dark'
+          ? p.uiTheme
+          : 'dark',
+      uiPreset:
+        p.uiPreset === 'linear' || p.uiPreset === 'claude' || p.uiPreset === 'emerald'
+          ? p.uiPreset
+          : 'emerald',
+      sidebarCollapsed: typeof p.sidebarCollapsed === 'boolean' ? p.sidebarCollapsed : false,
+      hideDockIcon: typeof p.hideDockIcon === 'boolean' ? p.hideDockIcon : false,
       ports: { ...base.ports, ...p.ports },
     };
   } catch {

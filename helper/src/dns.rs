@@ -61,3 +61,52 @@ pub fn flush_cache() {
     let _ = Command::new("/usr/bin/dscacheutil").arg("-flushcache").status();
     let _ = Command::new("/usr/bin/killall").args(["-HUP", "mDNSResponder"]).status();
 }
+
+/// Checks every enabled macOS network service and re-applies `TUN_DNS` if Wi-Fi switching,
+/// DHCP renewal, or a newly attached adapter reset system DNS.
+/// Returns `(healed_any_service, backup_map_mutated)`.
+pub fn heal_dns(backup: &mut BTreeMap<String, Vec<String>>) -> (bool, bool) {
+    let Ok(svcs) = services() else {
+        return (false, false);
+    };
+    let mut healed = false;
+    let mut mutated = false;
+    for svc in svcs {
+        let cur = current(&svc).unwrap_or_default();
+        if cur != vec![TUN_DNS.to_string()] {
+            if !backup.contains_key(&svc) {
+                backup.insert(svc.clone(), cur);
+                mutated = true;
+            }
+            let _ = run(&["-setdnsservers", &svc, TUN_DNS]);
+            healed = true;
+        }
+    }
+    if healed {
+        flush_cache();
+    }
+    (healed, mutated)
+}
+
+/// Fingerprint of active physical network state via `scutil --nwi` (excluding `utun225`)
+/// so switching Wi-Fi SSIDs, hotspots, or Ethernet docks triggers immediate re-verification.
+pub fn network_signature() -> String {
+    let Ok(out) = Command::new("/usr/sbin/scutil").arg("--nwi").output() else {
+        return String::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && !l.contains("utun225")
+                && !l.starts_with("reach ")
+                && (l.contains("address")
+                    || l.contains("Network interfaces:")
+                    || l.starts_with("en")
+                    || l.starts_with("bridge")
+                    || l.starts_with("pdp_ip"))
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}

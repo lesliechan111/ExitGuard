@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isLikelyHttpProxyUri, isSubscriptionOrWebUrl, parseUri, parsePlainProxy } from '../uri';
 import { parseSubscription } from '../subscription';
+import { exportProfileBackup, importProfileBackup, isEncryptedBackup } from '../../lib/backup';
+import { defaultProfile } from '../../lib/profile';
 
 const b64 = (s: string) => Buffer.from(s).toString('base64');
 
@@ -106,6 +108,41 @@ describe('URI parsing', () => {
     expect(wg.config).toMatchObject({ type: 'wireguard', private_key: 'PRIV', address: ['10.0.0.2/32'], peers: [{ address: '1.2.3.4', port: 51820, public_key: 'PUB', reserved: [1, 2, 3] }] });
   });
 
+  it('parses Shadowrocket proprietary base64 vless and vmess links', () => {
+    const srVlessTcp = `vless://${b64('auto:11111111-2222-3333-4444-555555555555@vps.example.com:443')}?remarks=VPS-TCP&obfs=none&tls=1&peer=vps.example.com`;
+    const n1 = parseUri(srVlessTcp);
+    expect(n1.name).toBe('VPS-TCP');
+    expect(n1.config).toMatchObject({
+      type: 'vless',
+      server: 'vps.example.com',
+      server_port: 443,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      tls: { enabled: true, server_name: 'vps.example.com' },
+    });
+
+    const srVlessReality = `vless://${b64('auto:11111111-2222-3333-4444-555555555555@jp.example.com:443')}?remarks=JP-Reality&tls=1&xtls=2&peer=www.apple.com&pbk=PUBKEY123&sid=6ba85179`;
+    const n2 = parseUri(srVlessReality);
+    expect(n2.config).toMatchObject({
+      type: 'vless',
+      flow: 'xtls-rprx-vision',
+      tls: {
+        enabled: true,
+        server_name: 'www.apple.com',
+        reality: { enabled: true, public_key: 'PUBKEY123', short_id: '6ba85179' },
+      },
+    });
+
+    const srVmessWs = `vmess://${b64('chacha20-ietf-poly1305:11111111-2222-3333-4444-555555555555@vm.example.com:443')}?remarks=SR-VMess&obfs=websocket&path=%2Fws&obfsParam=cdn.example.com&tls=1&peer=cdn.example.com`;
+    const n3 = parseUri(srVmessWs);
+    expect(n3.name).toBe('SR-VMess');
+    expect(n3.config).toMatchObject({
+      type: 'vmess',
+      security: 'chacha20-poly1305',
+      tls: { enabled: true, server_name: 'cdn.example.com' },
+      transport: { type: 'ws', path: '/ws', headers: { Host: 'cdn.example.com' } },
+    });
+  });
+
   it('parses vendor plain formats', () => {
     expect(parsePlainProxy('1.2.3.4:1080:user:pa:ss')?.config).toMatchObject({ server: '1.2.3.4', server_port: 1080, username: 'user', password: 'pa:ss' });
     expect(parsePlainProxy('user:pw@res.example.com:7777', 'http')?.config).toMatchObject({ type: 'http', username: 'user', server_port: 7777 });
@@ -155,5 +192,34 @@ proxies:
     const r = parseSubscription(json);
     expect(r.nodes).toHaveLength(1);
     expect(r.nodes[0].config).toMatchObject({ type: 'trojan', server: 'a.com', password: 'x' });
+  });
+});
+
+describe('profile backup & AES-256-GCM encryption', () => {
+  it('roundtrips plain and password-encrypted backups and rejects wrong passwords', async () => {
+    const p = {
+      ...defaultProfile(),
+      directDomains: ['qpic.cn'],
+      pinnedDomains: [{ domain: '=api.weixin.qq.com', exitId: 'active' }],
+      exitDomains: ['=api.weixin.qq.com'],
+      subAutoUpdateHours: 12,
+    };
+
+    const plainRaw = await exportProfileBackup(p);
+    expect(isEncryptedBackup(plainRaw)).toBe(false);
+    const restoredPlain = await importProfileBackup(plainRaw);
+    expect(restoredPlain.pinnedDomains).toEqual([{ domain: '=api.weixin.qq.com', exitId: 'active' }]);
+    expect(restoredPlain.subAutoUpdateHours).toBe(12);
+
+    const encRaw = await exportProfileBackup(p, 'S3cret-Pass!');
+    expect(isEncryptedBackup(encRaw)).toBe(true);
+    expect(encRaw).not.toContain('api.weixin.qq.com');
+
+    await expect(importProfileBackup(encRaw, '')).rejects.toThrow(/输入备份密码/);
+    await expect(importProfileBackup(encRaw, 'wrong-pass')).rejects.toThrow(/密码错误/);
+
+    const restoredEnc = await importProfileBackup(encRaw, 'S3cret-Pass!');
+    expect(restoredEnc.pinnedDomains).toEqual([{ domain: '=api.weixin.qq.com', exitId: 'active' }]);
+    expect(restoredEnc.directDomains).toEqual(['qpic.cn']);
   });
 });
